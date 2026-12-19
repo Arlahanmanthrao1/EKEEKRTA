@@ -1,5 +1,6 @@
 """Password recovery tests use a disposable database and a captured mail sender."""
 import hashlib
+import os
 import unittest
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
@@ -88,6 +89,17 @@ class PasswordResetTest(unittest.TestCase):
         token = self.request_token()
         self.assertEqual(self.client.post("/auth/reset-password", json={"token":token,"new_password":"too-short"}).status_code, 422)
         self.assertEqual(self.client.post("/auth/reset-password", json={"token":token,"new_password":"STUDENT-1"}).status_code, 422)
+
+    def test_production_rejects_incomplete_or_insecure_mail_settings(self):
+        with patch.dict(os.environ, {"VERCEL": "1"}):
+            for change in (
+                {"password_reset_base_url": "http://127.0.0.1:5173"},
+                {"smtp_security": "none"},
+                {"smtp_port": 25},
+            ):
+                field, value = next(iter(change.items()))
+                with patch.object(settings, field, value):
+                    self.assertEqual(self.client.get("/auth/password-recovery/config").json(), {"enabled": False})
 
 
 if __name__ == "__main__":

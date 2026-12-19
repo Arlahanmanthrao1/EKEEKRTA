@@ -92,7 +92,7 @@ EKEEKRTA/
 ├── frontend/                 React portal and role-specific dashboards
 ├── backend/                  FastAPI application, domain models and integrations
 ├── erp-dummy/                Independent ERP sandbox with its own API and database
-├── deployment/jitsi/         Future private Jitsi/Jibri deployment guidance
+├── deployment/jitsi/         Self-hosted Jitsi pilot and Linux deployment guide
 ├── docs/                     Architecture, status, setup and engineering references
 ├── deliverables/             Academic project deliverables
 ├── INSTITUTION_SETUP.md      Institution onboarding and migration operations
@@ -162,12 +162,12 @@ Tests validate code behavior, not production readiness. Real multi-device video,
 - No production capacity claim is made for 150-person meetings without network and media-server load testing.
 - Automatic speech transcription, handwriting assessment, a custom generative model and autonomous institutional decisions are not bundled.
 - WhatsApp delivery requires an approved Meta utility template, institution credentials and guardian consent.
-- Public institution registration still needs stronger ownership verification, abuse prevention and an approval workflow.
+- Institution registration uses DNS proof and operator approval. Deployment-level onboarding abuse controls are still pending.
 - Schema compatibility helpers exist, but the project does not yet use Alembic migrations.
-- Uploaded assignment work currently uses URLs rather than a complete managed object-storage flow.
+- Assignment uploads use private database storage with a 3 MiB limit. Use a hosted link for larger files.
 
 ## Project direction
 
-The next production-oriented milestones are formal migrations, full observability, backup/restore automation, verified institutional onboarding, accessibility testing, private Jitsi/Jibri capacity testing, and evaluated institution-owned AI models.
+The next production-oriented milestones are formal migrations, full observability, backup/restore automation, onboarding abuse controls, accessibility testing, private Jitsi/Jibri capacity testing, and evaluated institution-owned AI models.
 
 This repository is intended to demonstrate system design, full-stack implementation, integration boundaries, authorization design, and transparent product engineering—not to present an academic prototype as a finished commercial service.

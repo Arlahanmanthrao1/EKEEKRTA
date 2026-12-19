@@ -1,0 +1,18 @@
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:${HTTP_PORT}:8000"
+      - "127.0.0.1:${HTTPS_PORT}:8443"
+  jvb:
+    ports: !override
+      - "${LOCAL_JITSI_MEDIA_IP:-127.0.0.1}:${JVB_PORT:-10000}:10000/udp"
+    environment:
+      JVB_ADVERTISE_IPS: "${LOCAL_JITSI_MEDIA_IP:-127.0.0.1}"
+      JVB_DISABLE_STUN: "1"
+  jicofo:
+    ports: !override []
+    environment:
+      JICOFO_ENABLE_AUTH: "0"
+  prosody:
+    environment:
+      XMPP_MUC_MODULES: "token_affiliation,ekeekrta_member_role"

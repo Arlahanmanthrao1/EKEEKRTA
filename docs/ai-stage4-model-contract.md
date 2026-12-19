@@ -83,3 +83,39 @@ Model output always becomes a private draft. Faculty can correct the transcript,
 select or exclude each proposed statement, approve topic labels and publish or
 unpublish notes. Students never receive raw recordings, raw transcripts,
 candidate statements, model confidence or unreviewed slide text.
+
+## Train the transcript-to-notes ranker
+
+Faculty can already paste a reviewed transcript into a completed class and build a
+private draft. The shipped ranker selects up to six exact transcript excerpts,
+reduces repeated statements, and includes timestamps when the transcript contains
+them. Use `[00:15] Faculty: ...` for timestamped speech. This baseline uses fixed
+weights and runs without a trained model, external service or network call.
+
+To fit a candidate ranker, start with de-identified, faculty-reviewed transcripts.
+Obtain permission for model training separately from permission to prepare class
+notes. Choose up to six relevant statements per lecture. Use the following command
+from `backend` to see numbered, eligible excerpts before labeling:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/train_lecture_ranker.py ..\private-ai-data\lecture.txt --list-statements
+```
+
+Store a private UTF-8 JSONL file with one object per lecture. Each object has
+`group` (a pseudonymous course/presenter cohort), `split` (`train` or `test`),
+`transcript` (full reviewed text), and `approved_statement_numbers` (the
+faculty reference selection). Group related lectures together to keep the same
+course or presenter out of both splits. The trainer requires two records per
+split for a smoke test; use a broader, representative held-out set for release.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/train_lecture_ranker.py ..\private-ai-data\lectures.jsonl ..\private-ai-data\lecture-ranker-v1.json
+```
+
+The script compares precision, recall and F1 against the baseline on the held-out
+set. The new JSON contains feature weights and aggregate metrics. Keep that set
+untouched during tuning and inspect actual missed or redundant notes with faculty.
+Deploy an approved, versioned artifact with `NATIVE_LECTURE_RANKER_PATH` set on the
+backend and any recording worker that generates drafts, then restart both.
+Leave the setting empty to use the built-in baseline. Feeding audio into this
+workflow still requires a separately evaluated transcription model.

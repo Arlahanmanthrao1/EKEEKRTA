@@ -7,50 +7,60 @@ from fastapi import HTTPException
 from jose import jwt
 
 from app.config import settings
-from app.integrations.google_drive import drive_oauth_configured
-from app.models.institution import InstitutionType
+
+
+def _self_hosted_host() -> tuple[str, str]:
+    domain = settings.jitsi_domain.strip().lower()
+    hostname, separator, port = domain.partition(":")
+    hostname = hostname.rstrip(".")
+    labels = hostname.split(".")
+    if (len(hostname) > 253
+            or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+            or (separator and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535))):
+        raise HTTPException(503, "Set JITSI_DOMAIN to your private Jitsi hostname, optionally with a port, without a URL scheme or path.")
+    if hostname in {"jit.si", "8x8.vc"} or hostname.endswith((".jit.si", ".8x8.vc")):
+        raise HTTPException(503, "JITSI_DOMAIN must point to your own Jitsi deployment.")
+    return hostname + separator + port, hostname
+
+
+def live_transcription_configured() -> bool:
+    if settings.video_provider != "jitsi" or not settings.jitsi_live_transcription_enabled:
+        return False
+    try:
+        _self_hosted_host()
+    except HTTPException:
+        return False
+    return True
 
 
 def meeting_connection(session, user, is_moderator: bool) -> dict:
     if settings.video_provider == "jitsi":
-        domain = settings.jitsi_domain.strip()
-        if not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", domain):
-            raise HTTPException(503, "JITSI_DOMAIN must be a hostname, without https:// or a path.")
+        domain, hostname = _self_hosted_host()
         app_id = settings.jitsi_jwt_app_id.strip()
         secret = settings.jitsi_jwt_app_secret.get_secret_value()
         if not app_id or not secret:
             raise HTTPException(503, "Self-hosted Jitsi requires JITSI_JWT_APP_ID and JITSI_JWT_APP_SECRET; anonymous fallback is disabled.")
         now = int(time.time())
         expires_at = now + settings.jitsi_jwt_expire_minutes * 60
-        claims = {"aud": app_id, "iss": app_id, "sub": domain,
+        subject = settings.jitsi_jwt_subject.strip().lower() or hostname
+        claims = {"aud": app_id, "iss": app_id, "sub": subject,
                   "iat": now, "nbf": now - 30, "exp": expires_at,
                   "room": session.jitsi_room_id,
-                  "context": {"user": {"id": str(user.id), "name": user.name,
+                  "context": {"room": {"regex": False},
+                              "user": {"id": str(user.id), "name": user.name,
                                          "affiliation": "owner" if is_moderator else "member",
                                          "moderator": "true" if is_moderator else "false"}}}
         token = jwt.encode(claims, secret, algorithm="HS256")
         automatic = settings.jitsi_auto_recording_enabled
-        recording_reason = None
-        if user.institution.institution_type == InstitutionType.training_institution.value:
-            batch = session.training_batch
-            course = session.course
-            destination = batch.recording_drive_folder_id if batch else course.recording_drive_folder_id if course else None
-            recording_owner = batch.trainer if batch else course.faculty if course else None
-            if not destination:
-                automatic = False
-                recording_reason = "The training batch has no Google Drive recording folder."
-            elif not drive_oauth_configured():
-                automatic = False
-                recording_reason = "Google Drive OAuth is not configured on the private recording worker."
-            elif not recording_owner or not recording_owner.google_drive_connection or recording_owner.google_drive_connection.revoked_at:
-                automatic = False
-                recording_reason = "The trainer must connect their personal Google Drive account."
+        captions_available = live_transcription_configured()
         return dict(provider="jitsi", domain=domain,
                     script_url=f"https://{domain}/external_api.js",
                     room_name=session.jitsi_room_id, jwt=token, expires_at=expires_at,
+                    live_transcription={"available": captions_available,
+                                        "can_capture": captions_available and is_moderator},
                     recording={"available": automatic,
                                "auto_start": automatic and is_moderator,
-                               "mode": "file", "reason": recording_reason})
+                               "mode": "file", "reason": None})
 
     app_id = settings.jaas_app_id.strip()
     key_id = settings.jaas_api_key_id.strip()

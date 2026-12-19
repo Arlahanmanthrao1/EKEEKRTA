@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiFetch } from "../api/client";
+import { AssignmentSubmissionFile } from "../components/dashboard/AssignmentSubmission";
 import DashboardShell, { EmptyState, Icon, StatCard } from "../components/dashboard/DashboardShell";
 import { useAuth } from "../context/AuthContext";
 import { BrandLoading } from "../branding/Brand";
@@ -169,7 +170,7 @@ export function GradingPanel({ assignment, onGraded }) {
       {submissions.map((s) => (
         <div key={s.id} className="form-row" style={{ alignItems: "center", fontSize: 13, padding: "4px 0" }}>
           <span style={{ fontFamily: "var(--font-mono)" }}>Student #{s.student_id}</span>
-          {/^(https?:)\/\//i.test(s.file_url || "") ? <a href={s.file_url} target="_blank" rel="noreferrer" className="btn-text">View assignment copy</a> : <span className="pill pill-muted">File link unavailable</span>}
+          <AssignmentSubmissionFile submission={s} />
           {s.marks_obtained !== null ? (
             <span className="pill pill-ok">Graded {s.marks_obtained}</span>
           ) : (
@@ -287,7 +288,7 @@ export default function FacultyDashboard() {
           {["courses", "grading"].includes(page) && <section className="section" id="courses">
             <div className="section-title-row"><div><p className="section-eyebrow">{isTraining ? "Training catalog" : "Live classroom"}</p><h2 className="section-title">{page === "grading" ? "Grade assignments by course" : `Your ${isTraining ? "programs" : "courses"}`}</h2></div></div>
             {!filteredCourses.length && <EmptyState>{search ? `No ${isTraining ? "program" : "course"} matches your search.` : `Create your first ${isTraining ? "program" : "course"} to get started.`}</EmptyState>}
-            <div className="course-list">{filteredCourses.map((course) => {
+            <div className={page === "courses" ? "course-list course-grid" : "course-list"}>{filteredCourses.map((course) => {
               const assignments = assignmentsByCourse[course.id] || [];
               return <article key={course.id} className="card course-card"><div className="course-row"><div><div className="course-title-line"><span className="course-name">{course.name}</span>{!isTraining && <span className="pill pill-muted">{course.course_type === "non_academic" ? "Non-Academic" : "Academic"}</span>}</div><span className="course-code">{course.code}</span><div className="course-meta">{isTraining ? <><span>{course.department || "Domain not set"}</span><span>Reusable training program</span></> : <><span>{course.credits ? `${course.credits} credits` : "Credits not configured"}</span><span>{course.department || "Department not set"}</span><span>{course.program || "All programs"}</span><span>{course.semester_number ? `Semester ${course.semester_number} · Year ${Math.ceil(course.semester_number / 2)}` : "All semesters"}</span><span>{course.batch || "All batches"}</span><span>{course.section ? `Section ${course.section}` : "All sections"}</span></>}<span>{assignments.length} assignment{assignments.length === 1 ? "" : "s"}</span></div></div>{page === "courses" && <Link to={`/faculty/courses/${course.id}`} className="btn btn-primary">Open {isTraining ? "program" : "course"} →</Link>}</div>
                 {page === "grading" && assignments.length > 0 && <div className="assignment-list"><p className="mini-heading">Grading</p>{assignments.map((assignment) => <div key={assignment.id} className="item-row"><div className="split-row"><span>{assignment.title}</span><button onClick={() => setGradingAssignmentId(gradingAssignmentId === assignment.id ? null : assignment.id)} className="btn-text">{gradingAssignmentId === assignment.id ? "Hide submissions" : "Grade submissions →"}</button></div>{gradingAssignmentId === assignment.id && <GradingPanel assignment={assignment} onGraded={loadCourses} />}</div>)}</div>}

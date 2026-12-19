@@ -201,12 +201,12 @@ console.log('PASS programming-assessment route, navigation and faculty builder r
 console.log(`PASS ${count} page URLs, sidebar links, active state, headings, and role-specific route matching`);
 const onboarding = renderToStaticMarkup(<StaticRouter location="/register-institution"><InstitutionRegistration /></StaticRouter>);
 for (const text of ['Institution type', 'University', 'Training institution', 'without ERP integration']) assert.ok(onboarding.includes(text));
-for (const text of ['Institution details', 'Administrator profile', 'Official institution email', 'Logo', 'Create institution and administrator']) {
+for (const text of ['Institution details', 'Administrator profile', 'Official institution email', 'Logo', 'Get DNS verification record', 'Verify DNS and submit for review']) {
   assert.ok(onboarding.toLowerCase().includes(text.toLowerCase()), text);
 }
 assert.ok(onboarding.includes('minLength="12"'));
 assert.ok(onboarding.includes('href="/login"'));
-assert.ok(onboarding.includes('not automatically verified'));
+assert.ok(onboarding.includes('Verify domain ownership'));
 assert.ok(onboarding.includes('type="file"'));
 assert.ok(onboarding.includes('accept="image/png,image/jpeg,image/webp"'));
 assert.ok(onboarding.includes('Choose logo image'));
@@ -270,7 +270,7 @@ const knowledgeStudent = renderToStaticMarkup(<CourseKnowledgePanel role="studen
 assert.ok(knowledgeStudent.includes('Find a cited answer'));
 assert.ok(!knowledgeStudent.includes('Add approved source'));
 const facultyLecture = renderToStaticMarkup(<LectureNotesPanel courseId={1} sessions={[{id:4,ended_at:'2026-09-15T10:00:00Z'}]} manager />);
-for (const text of ['Lecture summaries', 'Verified lecture transcript', 'Prepare review draft', 'Automatic delivery requires the private self-hosted Jitsi/Jibri worker', 'Private class recordings', 'institution-reviewed EKEEKRTA model executable']) assert.ok(facultyLecture.includes(text));
+for (const text of ['Lecture summaries', 'Verified lecture transcript', 'Prepare review draft', 'Automatic capture requires the private self-hosted Jitsi/Jibri worker', 'Private class recordings', 'institution-reviewed EKEEKRTA model executable']) assert.ok(facultyLecture.includes(text), text);
 const studentLecture = renderToStaticMarkup(<LectureNotesPanel courseId={1} sessions={[]} />);
 assert.ok(studentLecture.includes('Faculty has not published lecture notes'));
 assert.ok(!studentLecture.includes('Verified lecture transcript'));

@@ -20,7 +20,7 @@ from app.database import Base, get_db
 from app.models import (Assignment, Attendance, ClassSession, Course, Enrollment, Question, Quiz, QuizAttempt,
                         ScheduledClass, Submission, User, UserRole)
 from app.models.ai import (AIAction, AIAuditLog, AICGPAGoal, AIKnowledgeSource,
-                           AILectureContent, AILecturePreparationJob,
+                           AILectureCaptionCapture, AILectureContent, AILecturePreparationJob,
                            AILectureRecording, AITrainingExample)
 from app.models.erp import ERPIntegration
 from app.models.institution import Department, Institution, InstitutionType
@@ -279,6 +279,7 @@ class NativeAITest(unittest.TestCase):
         self.assertEqual(draft.status_code, 201, draft.text)
         digest = draft.json()
         self.assertEqual((digest["status"], digest["transcript_source"]), ("draft", "faculty_text"))
+        self.assertTrue(digest["summary"]["notes_model_id"].startswith("ekeekrta-lecture-notes-baseline"))
         self.assertFalse(digest["summary"]["external_model"])
         self.assertTrue(digest["summary"]["review_required"])
         for note in digest["summary"]["notes"]:
@@ -326,6 +327,46 @@ class NativeAITest(unittest.TestCase):
         self.assertEqual(unpublished.status_code, 200)
         self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
         self.assertFalse(self.db.query(AIKnowledgeSource).one().is_published)
+
+    def test_live_caption_capture_recovers_after_class_and_stays_private_until_review(self):
+        self.db.add(ClassSession(id=49, course_id=1, jitsi_room_id="live-caption-class"))
+        self.db.commit()
+        path = "/ai/lectures/sessions/49/live-captions"
+        permission = {"permissions_confirmed": True}
+        with patch("app.routers.lectures.live_transcription_configured", return_value=False):
+            self.assertEqual(self.request("POST", f"{path}/start", json=permission).status_code, 503)
+        with patch("app.routers.lectures.live_transcription_configured", return_value=True):
+            for user in (2, 3, 6):
+                self.assertIn(self.request("POST", f"{path}/start", user=user, json=permission).status_code, (403, 404))
+            self.assertEqual(self.request("POST", f"{path}/start", json={"permissions_confirmed": False}).status_code, 422)
+            self.assertEqual(self.request("POST", f"{path}/start", json=permission).json()["saved_chunks"], 0)
+            self.assertEqual(self.request("POST", f"{path}/start", user=4, json=permission).status_code, 409)
+        chunks = {"chunks": [
+            {"message_id": "caption-1", "elapsed_ms": 2000, "text": "Load balancing routes requests to healthy servers."},
+            {"message_id": "caption-2", "elapsed_ms": 12000, "text": "Round robin assigns requests in a repeating order."},
+            {"message_id": "caption-3", "elapsed_ms": 22000, "text": "Health checks prevent requests going to failed servers."},
+        ]}
+        self.assertEqual(self.request("POST", path, user=4, json=chunks).status_code, 409)
+        for _ in range(2):
+            self.assertEqual(self.request("POST", path, json=chunks).json(), {"saved_chunks": 3})
+        self.assertEqual(self.request("POST", f"{path}/prepare").status_code, 409)
+        self.assertEqual(self.request("DELETE", path).status_code, 409)
+        self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
+        self.db.get(ClassSession, 49).ended_at = datetime.now(timezone.utc)
+        self.db.commit()
+        capture_list = "/ai/lectures/live-captions/course/1"
+        self.assertEqual(self.request("GET", capture_list, user=3).status_code, 403)
+        self.assertEqual(self.request("GET", capture_list).json(), [{"session_id": 49, "saved_chunks": 3}])
+        prepared = self.request("POST", f"{path}/prepare")
+        self.assertEqual(prepared.status_code, 200, prepared.text)
+        draft = prepared.json()
+        self.assertEqual(draft["transcript_source"], "jitsi_live_captions")
+        self.assertEqual(draft["status"], "draft")
+        self.assertEqual(draft["summary"]["notes"][0]["timestamp"], "00:02")
+        self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
+        self.assertEqual(self.db.query(AIKnowledgeSource).count(), 0)
+        self.assertIsNone(self.db.get(AILectureCaptionCapture, 49))
+        self.assertEqual(self.request("POST", f"{path}/prepare").json()["id"], draft["id"])
 
     def test_private_local_recording_intake_is_scoped_and_never_claims_transcription(self):
         self.db.add_all([ClassSession(id=44, course_id=1, jitsi_room_id="recording-ended",

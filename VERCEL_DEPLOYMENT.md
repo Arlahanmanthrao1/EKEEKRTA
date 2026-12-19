@@ -36,13 +36,22 @@ Configure production values in the backend Vercel project, never in Git:
 | `VIDEO_PROVIDER` | Explicit provider such as `jaas`; no silent public fallback |
 | `JAAS_APP_ID`, `JAAS_API_KEY_ID`, `JAAS_PRIVATE_KEY` | Required only for JaaS; PEM stays backend-only |
 | `GOOGLE_CLIENT_ID` | Required only for Google sign-in |
-| SMTP variables | Required only for password-recovery delivery |
+| SMTP variables | Required only for password-recovery delivery. Use an authenticated sender and STARTTLS on port 587 or TLS on port 465, as specified by the provider. |
 | Google Drive OAuth variables | Required only for trainer-owned recording folders |
-| `CODE_RUNNER_URL` / API key | Required only for programming execution |
+| `CODE_RUNNER_URL` | Base address of an approved, isolated Judge0 CE server. Leave empty to disable execution. |
+| `CODE_RUNNER_API_KEY` | Backend-only token if the runner uses Judge0’s `X-Auth-Token` authentication. |
 
 Production startup rejects local SQLite, an example/short secret, and wildcard or non-HTTPS CORS origins. FastAPI interactive documentation is disabled in production.
 
+### Enable Google sign-in and password recovery
+
+- Follow [Google sign-in setup](GOOGLE_SIGN_IN_SETUP.md) to create a Web OAuth client with `https://ekeekrta.vercel.app` as an authorized JavaScript origin. Add `GOOGLE_CLIENT_ID` to the backend’s Production environment. The ID is public. Google Workspace users must have active EKEEKRTA accounts first.
+- Use an authorized sender from your SMTP provider. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_FROM_EMAIL` and `SMTP_SECURITY` to the backend’s Production environment. Save `SMTP_PASSWORD` as [Sensitive](https://vercel.com/docs/environment-variables/sensitive-environment-variables). Set `PASSWORD_RESET_BASE_URL=https://ekeekrta.vercel.app`. If using Google’s SMTP service, follow [Google’s app-password guidance](https://support.google.com/accounts/answer/185833) and use an account whose organization allows it.
+- Redeploy the **backend** after saving the environment variables. Its `/auth/google/config` and `/auth/password-recovery/config` endpoints show whether the features are configured. Verify delivery by requesting a reset for your own provisioned test account and using the received link once. Verify Google sign-in in a browser using an institution-managed test account. The configuration endpoints do not test provider connectivity.
+
 ## Required frontend settings
+
+Assignment uploads use the backend and the existing PostgreSQL database. Files are limited to 3 MiB to stay below the standard [Vercel request and response limits](https://vercel.com/docs/functions/limitations). No additional storage service is required. The release adds two nullable submission metadata columns and a separate file table. Deploy the backend before the frontend so existing hosted links and the new upload form both work. Monitor database usage and backups before a large institutional rollout.
 
 `VITE_API_BASE_URL` must be the stable HTTPS backend address without a trailing slash. Google Picker browser configuration may also use `VITE_GOOGLE_PICKER_API_KEY` and `VITE_GOOGLE_DRIVE_APP_ID`.
 

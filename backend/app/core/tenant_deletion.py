@@ -17,12 +17,13 @@ from app.models.ai import (
     AIAuditLog,
     AICGPAGoal,
     AIKnowledgeSource,
+    AILectureCaptionCapture,
     AILectureContent,
     AILecturePreparationJob,
     AILectureRecording,
     AITrainingExample,
 )
-from app.models.assignment import Assignment, Submission
+from app.models.assignment import Assignment, Submission, SubmissionFile
 from app.models.attendance import Attendance, ClassSession
 from app.models.course import Course, Enrollment
 from app.models.data_exchange import DataExchangeProfile
@@ -75,6 +76,7 @@ def delete_institution_records(db: Session, institution: Institution) -> dict:
             AILecturePreparationJob.recording_id.in_(recording_ids)
         ).delete(synchronize_session=False)
     db.query(AILectureContent).filter(AILectureContent.institution_id == institution_id).delete(synchronize_session=False)
+    db.query(AILectureCaptionCapture).filter(AILectureCaptionCapture.institution_id == institution_id).delete(synchronize_session=False)
     db.query(AILectureRecording).filter(AILectureRecording.institution_id == institution_id).delete(synchronize_session=False)
     db.query(AIKnowledgeSource).filter(AIKnowledgeSource.institution_id == institution_id).delete(synchronize_session=False)
     db.query(AICGPAGoal).filter(AICGPAGoal.institution_id == institution_id).delete(synchronize_session=False)
@@ -102,6 +104,8 @@ def delete_institution_records(db: Session, institution: Institution) -> dict:
         # These filters also clean up any historically inconsistent row that
         # points at a tenant user but not at one of the tenant's own courses.
         db.query(Attendance).filter(Attendance.student_id.in_(user_ids)).delete(synchronize_session=False)
+        user_submission_ids = db.query(Submission.id).filter(Submission.student_id.in_(user_ids))
+        db.query(SubmissionFile).filter(SubmissionFile.submission_id.in_(user_submission_ids)).delete(synchronize_session=False)
         db.query(Submission).filter(Submission.student_id.in_(user_ids)).delete(synchronize_session=False)
         db.query(QuizAttempt).filter(QuizAttempt.student_id.in_(user_ids)).delete(synchronize_session=False)
         db.query(ProgrammingSubmission).filter(
@@ -113,6 +117,8 @@ def delete_institution_records(db: Session, institution: Institution) -> dict:
         db.query(Attendance).filter(Attendance.session_id.in_(session_ids)).delete(synchronize_session=False)
         db.query(ScheduledClass).filter(ScheduledClass.session_id.in_(session_ids)).delete(synchronize_session=False)
     if assignment_ids:
+        assignment_submission_ids = db.query(Submission.id).filter(Submission.assignment_id.in_(assignment_ids))
+        db.query(SubmissionFile).filter(SubmissionFile.submission_id.in_(assignment_submission_ids)).delete(synchronize_session=False)
         db.query(Submission).filter(Submission.assignment_id.in_(assignment_ids)).delete(synchronize_session=False)
     if quiz_ids:
         db.query(Question).filter(Question.quiz_id.in_(quiz_ids)).delete(synchronize_session=False)

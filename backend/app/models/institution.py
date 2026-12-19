@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Float, Integer, String, ForeignKey, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, Float, Integer, JSON, String, ForeignKey, UniqueConstraint, func
 from app.database import Base
 
 
@@ -37,6 +37,8 @@ class Institution(Base):
                         default=lambda: datetime.now(timezone.utc), server_default=func.now())
     reviewed_at = Column(DateTime(timezone=True), nullable=True)
     reviewed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    ownership_verified_at = Column(DateTime(timezone=True), nullable=True)
+    requested_features = Column(JSON, nullable=True)
 
 
 class Department(Base):

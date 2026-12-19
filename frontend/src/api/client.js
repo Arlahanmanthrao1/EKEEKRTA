@@ -1,22 +1,24 @@
 import { institutionHeaders } from "./institutionHost";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+export const apiUrl = path => `${API_BASE_URL.replace(/\/$/, "")}${path}`;
 
 function getToken() {
   return localStorage.getItem("lms_token");
 }
 
 export async function apiFetch(path, options = {}) {
+  const { responseType = "json", ...requestOptions } = options;
   const token = getToken();
-  const multipart = typeof FormData !== "undefined" && options.body instanceof FormData;
+  const multipart = typeof FormData !== "undefined" && requestOptions.body instanceof FormData;
   const headers = {
     ...(!multipart ? { "Content-Type": "application/json" } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
+    ...requestOptions.headers,
     ...institutionHeaders(),
   };
 
-  const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...requestOptions, headers });
 
   if (!res.ok) {
     const body = await res.json().catch(() => null);
@@ -25,7 +27,7 @@ export async function apiFetch(path, options = {}) {
   }
 
   if (res.status === 204) return null;
-  return res.json();
+  return responseType === "blob" ? res.blob() : res.json();
 }
 
 export async function login(email, password, platform = false) {

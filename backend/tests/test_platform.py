@@ -1,5 +1,6 @@
 """Platform operations security tests use an isolated in-memory database."""
 import unittest
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -67,17 +68,29 @@ class PlatformOperationsTest(unittest.TestCase):
         self.assertEqual(self.client.get("/platform/institutions", headers=self.headers(2)).status_code, 403)
 
     def test_pending_approval_suspension_and_audit(self):
+        self.db.get(Institution, 2).requested_features = ["batch_certificates"]
+        self.db.commit()
         self.assertEqual(self.client.get("/auth/me", headers=self.headers(3)).status_code, 403)
         listing = self.client.get("/platform/institutions", headers=self.headers(1))
         self.assertEqual(listing.status_code, 200, listing.text)
         beta = next(entry for entry in listing.json() if entry["id"] == 2)
         self.assertEqual(beta["status"], "pending")
         self.assertEqual(beta["primary_administrator_email"], "admin@beta.edu")
+        self.assertEqual(beta["requested_features"], ["batch_certificates"])
+        self.assertEqual(beta["requested_feature_labels"], ["Batch completion certificates"])
         self.assertNotIn("password", listing.text.lower())
+
+        self.assertFalse(beta["can_activate"])
+        unverified = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
+                                       json={"status": "active", "reason": "Pending DNS proof"})
+        self.assertEqual(unverified.status_code, 409)
+        self.db.get(Institution, 2).ownership_verified_at = datetime.now(timezone.utc)
+        self.db.commit()
 
         approval = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
                                      json={"status": "active", "reason": "Registration verified"})
         self.assertEqual(approval.status_code, 200, approval.text)
+        self.assertEqual(approval.json()["requested_features"], ["batch_certificates"])
         self.assertEqual(self.client.get("/auth/me", headers=self.headers(3)).status_code, 200)
         old_version = self.db.get(User, 3).session_version
         suspension = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
@@ -102,7 +115,19 @@ class PlatformOperationsTest(unittest.TestCase):
         self.assertEqual(summary.json()["courses"], 1)
 
     def test_permanent_deletion_is_operator_only_restricted_and_confirmed(self):
+        from app.models.assignment import Assignment, Submission, SubmissionFile
+
         self.db.add(Course(name="Beta Course", code="BETA-1", institution_id=2, faculty_id=3))
+        self.db.flush()
+        course = self.db.query(Course).filter(Course.code == "BETA-1").one()
+        assignment = Assignment(course_id=course.id, title="File cleanup")
+        self.db.add(assignment)
+        self.db.flush()
+        submission = Submission(assignment_id=assignment.id, student_id=3, file_name="sample.pdf", file_size=5)
+        self.db.add(submission)
+        self.db.flush()
+        file_id = submission.id
+        self.db.add(SubmissionFile(submission_id=file_id, content=b"%PDF-"))
         self.db.commit()
         payload = {"confirmation_name": "Beta Training", "reason": "Duplicate test registration"}
 
@@ -128,6 +153,7 @@ class PlatformOperationsTest(unittest.TestCase):
         self.assertEqual(deleted.json()["deleted_course_count"], 1)
         self.assertIsNone(self.db.get(Institution, 2))
         self.assertIsNone(self.db.get(User, 3))
+        self.assertIsNone(self.db.get(SubmissionFile, file_id))
         self.assertEqual(self.db.query(Course).filter(Course.institution_id == 2).count(), 0)
         audit = self.db.query(PlatformAuditLog).filter(
             PlatformAuditLog.event_type == "institution_permanently_deleted"

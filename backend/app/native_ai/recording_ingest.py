@@ -11,12 +11,12 @@ from app.core.recording_storage import recording_path, recording_root
 from app.models.ai import AIAuditLog, AILecturePreparationJob, AILectureRecording
 from app.models.attendance import ClassSession
 from app.models.course import Course
-from app.models.institution import Institution, InstitutionType
+from app.models.training import TrainingBatch
 from app.models.user import User, UserRole
 
 
 def ingest_jibri_recording(db: Session, session_id: int, source: Path,
-                           permissions_confirmed: bool) -> AILectureRecording:
+                           permissions_confirmed: bool, share_with_learners: bool = False) -> AILectureRecording:
     if not permissions_confirmed:
         raise ValueError("recording_permission_not_confirmed")
     session = db.get(ClassSession, session_id)
@@ -25,8 +25,11 @@ def ingest_jibri_recording(db: Session, session_id: int, source: Path,
     course = db.get(Course, session.course_id)
     if not course:
         raise ValueError("recording_course_not_found")
-    institution = db.get(Institution, course.institution_id)
-    uploader = db.get(User, course.faculty_id) if course.faculty_id else None
+    batch = db.get(TrainingBatch, session.training_batch_id) if session.training_batch_id else None
+    if share_with_learners and not batch:
+        raise ValueError("recording_sharing_requires_training_batch")
+    uploader_id = batch.trainer_id if batch else course.faculty_id
+    uploader = db.get(User, uploader_id) if uploader_id else None
     if not uploader:
         uploader = db.query(User).filter(User.institution_id == course.institution_id,
                                          User.role == UserRole.admin).order_by(User.id).first()
@@ -58,14 +61,11 @@ def ingest_jibri_recording(db: Session, session_id: int, source: Path,
         with source.open("rb") as input_file, target.open("xb") as output_file:
             for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
                 size += len(chunk); digest.update(chunk); output_file.write(chunk)
-        drive_status = ("pending" if course.recording_drive_folder_id else "destination_missing") if (
-            institution and institution.institution_type == InstitutionType.training_institution.value
-        ) else "not_applicable"
         item = AILectureRecording(institution_id=course.institution_id, course_id=course.id,
             session_id=session.id, uploaded_by=uploader.id, original_filename=source.name[:180],
             content_type="video/mp4" if suffix == ".mp4" else "video/webm",
             storage_key=storage_key, size_bytes=size, sha256=digest.hexdigest(),
-            status="preparation_queued", drive_upload_status=drive_status)
+            status="preparation_queued", learner_visible=share_with_learners)
         db.add(item); db.flush()
         db.add(AILecturePreparationJob(institution_id=course.institution_id,
             course_id=course.id, recording_id=item.id, requested_by=uploader.id,

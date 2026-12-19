@@ -1,0 +1,6 @@
+# Add to the official docker-jitsi-meet Compose project for a private pilot.
+services:
+  private-vosk:
+    image: alphacep/kaldi-en:latest
+    networks:
+      meet.jitsi:

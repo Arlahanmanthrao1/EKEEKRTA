@@ -1,18 +1,20 @@
 # Institution onboarding and access
 
-The current public portal is <https://ekeekrta.vercel.app/login>. Institution onboarding is implemented, but public self-service registration still requires stronger ownership verification and abuse controls before real institutional use. Custom institution domains are optional and must be verified and configured by the platform operator.
+The public portal is <https://ekeekrta.vercel.app/login>. Institution onboarding requires DNS ownership verification and EKEEKRTA operator approval. Custom institution login addresses require a separate domain setup.
 
 ## Workflow
 
 1. On the login page, choose **Register your institution**.
-2. Enter the institution name, official email, optional hosted HTTPS logo URL and address.
+2. Choose **University** or **Training institution**, then select the optional features you’d like help setting up. Enter the institution name, official email, logo and address.
 3. Create its first administrator with an email on the same domain and a password of at least 12 characters.
-4. Sign in as that administrator. Create departments on **Departments**.
-5. Use **Create HOD**, **Create faculty**, and **Register student**, assigning a department to each account.
-6. Use **Users → Edit account** to correct names and department assignments. Account roles and institution ownership cannot be injected through this form/API.
-7. Use **Institution profile** to update contact details and logo. Institution name/logo appear in the dashboard header.
+4. Click **Get DNS verification record** and send its name and value to your institution’s DNS administrator. In the DNS dashboard add a **TXT** record with the displayed value. Providers that append the domain automatically usually expect the relative name `_ekeekrta-verification`.
+5. Keep the registration page open and click **Verify DNS and submit for review** once the record is visible publicly. Challenges expire after 24 hours. A replacement challenge requires the DNS administrator to publish the replacement value.
+6. An EKEEKRTA operator checks the request and the submitting administrator’s authorization to represent the institution before granting access. Then the institution administrator can sign in and set up departments or domains and create staff and student accounts.
+7. Use **Users → Edit account** to correct account details and **Institution profile** to update the contact details and logo.
 
 There is no public student/staff registration. Administrator-created credentials must be shared privately; no credentials email is sent.
+
+The platform operator can see requested features during review. These are onboarding preferences. Features with external dependencies still need their usual configuration, and selecting a feature does not change permissions, billing, or its availability. ERP and academic data exports are offered to universities. Training institutions can request batch certificates and class recordings in the learner dashboard.
 
 | Role | Visibility and authority |
 | --- | --- |
@@ -64,7 +66,8 @@ Do not deploy this backend over an unmigrated database. Startup deliberately ref
 
 ## Boundaries and remaining work
 
-- Public institution registration is **self-service and unverified**. No email/DNS ownership verification, approval queue, CAPTCHA or onboarding rate limit is implemented. Add those safeguards before opening registration to arbitrary institutions in production; reserving a domain here is not proof of institutional ownership.
+- DNS verification proves control of the exact email domain. Operator approval covers the applicant’s authority to represent the institution. The flow currently has no CAPTCHA or deployment-level onboarding rate limit.
+- Pending legacy applicants can verify their original application by entering the same contact email, administrator email, and password on the registration page. This adds the verified timestamp to their existing request. Previously active institutions keep access.
 - One institution per email domain and globally unique account emails. Multiple institutions sharing the same domain are not supported yet.
 - Logo input accepts a hosted HTTPS image URL, not file upload. Remote images are rendered by the browser with no referrer; the backend never fetches arbitrary logo URLs.
 - ERP connections are configured per university institution. Training institutions do not expose ERP controls. Each connector has its own HTTPS base URL, institution ID, encrypted token, selected sync directions and delivery ledger.
@@ -129,7 +132,7 @@ no account list, contact email or address.
 First complete the hosted-database migration and deployment gate above. Then:
 
 1. Obtain approval from HITAM's domain administrator and review the HITAM tenant
-   and administrator ownership. Self-service registration is not proof of either.
+   and administrator ownership. The registration TXT record is separate from Vercel’s custom hostname records.
 2. In the **frontend** Vercel project, open Settings → Domains and add
    `ekeekrta.hitam.org` (no `https://` or `/login`).
 3. Ask HITAM's DNS administrator to add the exact CNAME record Vercel displays,

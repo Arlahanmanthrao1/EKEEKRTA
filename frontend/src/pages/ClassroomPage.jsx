@@ -1,22 +1,29 @@
+import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Classroom from "../components/classroom/classroom";
-import { Icon } from "../components/dashboard/DashboardShell";
-import { BrandLogo, BrandMark, usePageTitle } from "../branding/Brand";
-import "../styles/dashboard.css";
+import { participantInitials } from "../components/classroom/ParticipantsPanel";
+import Icon from "../components/classroom/ClassroomIcon";
+import { usePageTitle } from "../branding/Brand";
+import "../styles/classroom.css";
 
 export default function ClassroomPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const session = location.state;
+  const dashboard = session?.isFaculty ? "/faculty" : "/student";
+  const leaveClassroom = useCallback(() => {
+    if (location.key === "default") navigate(dashboard, { replace: true });
+    else navigate(-1);
+  }, [dashboard, location.key, navigate]);
   usePageTitle(session?.courseName ? `${session.courseName} — Classroom` : "Classroom");
 
   if (!session) {
     return (
       <div className="empty-classroom">
-        <BrandMark size={58} />
-        <h2>No active class session</h2>
+        <span className="classroom-state-icon"><Icon name="video" size={24} /></span>
+        <h1>No active class session</h1>
         <p>Return to your dashboard and join or start a live class.</p>
-        <button className="btn btn-primary" onClick={() => navigate(-1)}>Back to dashboard</button>
+        <button className="btn btn-primary" onClick={leaveClassroom}>Back to dashboard</button>
       </div>
     );
   }
@@ -24,13 +31,25 @@ export default function ClassroomPage() {
   return (
     <div className="classroom-page">
       <header className="classroom-topbar">
-        <div className="classroom-title"><BrandLogo /></div>
-        <div className="classroom-course"><strong>{session.courseName}</strong><span><i className="live-indicator" /> LIVE · Attendance is tracked automatically</span></div>
-        <button onClick={() => navigate(-1)} className="btn btn-danger"><Icon name="logout" size={17} /> Leave</button>
-        <span className="top-avatar">{session.studentName.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>
+        <div className="classroom-course">
+          <span className="classroom-heading-icon"><Icon name="video" size={21} /></span>
+          <div className="classroom-course-title">
+            <span>Live classroom</span>
+            <h1 title={session.courseName}>{session.courseName}</h1>
+          </div>
+        </div>
+        <div className="classroom-profile">
+          <span className="classroom-avatar" aria-hidden="true">{participantInitials(session.studentName)}</span>
+          <div className="classroom-profile-details">
+            <strong>{session.studentName}</strong>
+            <span>{session.isFaculty ? "Instructor" : "Learner"}</span>
+          </div>
+        </div>
       </header>
       <main className="classroom-layout">
-        <Classroom roomId={session.roomId} courseId={session.courseId} studentId={session.studentId} studentName={session.studentName} sessionId={session.sessionId} isFaculty={session.isFaculty} />
+        <Classroom key={session.sessionId} roomId={session.roomId} courseId={session.courseId}
+          courseName={session.courseName} studentId={session.studentId} studentName={session.studentName}
+          sessionId={session.sessionId} isFaculty={session.isFaculty} onLeave={leaveClassroom} />
       </main>
     </div>
   );

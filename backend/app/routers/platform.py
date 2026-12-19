@@ -5,6 +5,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_roles
+from app.core.institution_features import feature_options
 from app.core.tenant_deletion import delete_institution_records, remove_private_recording_files
 from app.database import get_db
 from app.models.course import Course
@@ -24,6 +25,21 @@ router = APIRouter(prefix="/platform", tags=["platform operations"])
 operator_only = require_roles(UserRole.platform_admin)
 
 
+def _can_activate(db: Session, institution: Institution) -> bool:
+    if institution.ownership_verified_at or institution.status == InstitutionStatus.active.value:
+        return True
+    if institution.status == InstitutionStatus.pending.value:
+        return False
+    # Preserve reactivation for legacy institutions with a documented activation.
+    events = db.query(PlatformAuditLog).filter(
+        PlatformAuditLog.institution_id == institution.id,
+        PlatformAuditLog.event_type == "institution_status_changed",
+    )
+    return any(InstitutionStatus.active.value in (
+        event.details.get("previous_status"), event.details.get("new_status"),
+    ) for event in events)
+
+
 def _institution_view(db: Session, institution: Institution) -> PlatformInstitutionOut:
     administrators = db.query(User).filter(
         User.institution_id == institution.id,
@@ -41,6 +57,13 @@ def _institution_view(db: Session, institution: Institution) -> PlatformInstitut
         status_reason=institution.status_reason,
         created_at=institution.created_at,
         reviewed_at=institution.reviewed_at,
+        ownership_verified_at=institution.ownership_verified_at,
+        can_activate=_can_activate(db, institution),
+        requested_features=institution.requested_features,
+        requested_feature_labels=[
+            feature["label"] for feature in feature_options(InstitutionType(institution.institution_type))
+            if feature["id"] in (institution.requested_features or [])
+        ],
         user_count=db.query(User).filter(User.institution_id == institution.id).count(),
         course_count=db.query(Course).filter(Course.institution_id == institution.id).count(),
         administrator_count=len(administrators),
@@ -117,6 +140,8 @@ def update_institution_status(
         raise HTTPException(404, "Institution not found")
     if payload.status in {InstitutionStatus.suspended.value, InstitutionStatus.rejected.value} and not payload.reason:
         raise HTTPException(422, "Give a reason before suspending or rejecting an institution")
+    if payload.status == InstitutionStatus.active.value and not _can_activate(db, institution):
+        raise HTTPException(409, "A verified DNS record is required before approval. Ask the institution to verify its pending application.")
 
     previous_status = institution.status
     institution.status = payload.status
@@ -135,6 +160,7 @@ def update_institution_status(
             "previous_status": previous_status,
             "new_status": payload.status,
             "reason": payload.reason or None,
+            "ownership_verified": institution.ownership_verified_at is not None,
         },
     ))
     db.commit()

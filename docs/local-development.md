@@ -88,7 +88,7 @@ Configure only what you are testing:
 
 | Integration | Configuration |
 | --- | --- |
-| JaaS / Jitsi | `backend/.env`; see [JaaS setup](../backend/JAAS_SETUP.md) |
+| Video classrooms | [Self-hosted Jitsi pilot](../deployment/jitsi/README.md) or [JaaS setup](../backend/JAAS_SETUP.md) |
 | Google sign-in | `GOOGLE_CLIENT_ID`; see [Google sign-in setup](../GOOGLE_SIGN_IN_SETUP.md) |
 | Trainer Google Drive | Backend OAuth client/secret plus frontend Picker key/app ID |
 | Password email | SMTP variables and reset base URL |
@@ -144,3 +144,9 @@ Confirm the backend is running, `VITE_API_BASE_URL` is correct, and `ALLOWED_ORI
 ### A meeting cannot start
 
 The application intentionally has no silent fallback to an unrelated meeting provider. Configure one supported provider on the backend and restart it.
+
+## Programming assessments
+
+Execution is disabled until you set `CODE_RUNNER_URL` in `backend/.env`. Use an isolated Judge0 CE runner approved to handle student source code and hidden test inputs. Use its HTTPS base URL for a remote runner or loopback HTTP for a local runner. Configure `CODE_RUNNER_API_KEY` if the service expects `X-Auth-Token`. Set the same variables on the Vercel backend for production and redeploy it.
+
+Keep the judge separate from the LMS and database, with no access to application credentials and with network access disabled for submitted programs. Check that the runner exposes the required language IDs and supports the submission and result endpoints described in the [Judge0 CE API documentation](https://ce.judge0.com/). Then run a harmless example such as `print(42)` from an enrolled test account and submit it against a visible and hidden test case.

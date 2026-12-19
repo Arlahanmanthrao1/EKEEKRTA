@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.user import User, UserRole
-from app.models.ai import (AIAction, AIAuditLog, AIKnowledgeSource, AILectureContent,
+from app.models.ai import (AIAction, AIAuditLog, AIKnowledgeSource, AILectureCaptionCapture, AILectureContent,
                            AILecturePreparationJob, AILectureRecording, AITrainingExample)
 from app.models.assignment import Submission
 from app.models.attendance import Attendance
@@ -107,6 +107,7 @@ def delete_account(user_id: int, db: Session = Depends(get_db),
         or db.query(AITrainingExample.id).filter(AITrainingExample.submitted_by == account.id).first()
         or db.query(AIKnowledgeSource.id).filter(AIKnowledgeSource.created_by == account.id).first()
         or db.query(AILectureContent.id).filter(AILectureContent.submitted_by == account.id).first()
+        or db.query(AILectureCaptionCapture.session_id).filter(AILectureCaptionCapture.started_by == account.id).first()
         or db.query(AILectureRecording.id).filter(AILectureRecording.uploaded_by == account.id).first()
         or db.query(AILecturePreparationJob.id).filter(AILecturePreparationJob.requested_by == account.id).first()
         or db.query(TrainingBatch.id).filter(TrainingBatch.trainer_id == account.id).first()

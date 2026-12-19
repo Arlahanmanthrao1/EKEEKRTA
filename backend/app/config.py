@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     native_speech_model_id: str = ""
     native_slide_ocr_executable: str = ""
     native_slide_ocr_model_id: str = ""
+    # Optional faculty-trained extractive ranker. Empty uses the built-in baseline.
+    native_lecture_ranker_path: str = ""
     native_model_timeout_minutes: int = Field(default=120, ge=1, le=720)
     # Short-command speech model. This is a separate reviewed executable from
     # lecture transcription and never falls back to browser/cloud speech.
@@ -46,12 +48,16 @@ class Settings(BaseSettings):
     voice_command_max_upload_mb: int = Field(default=8, ge=1, le=25)
 
     video_provider: Literal["jaas", "jitsi"] = "jaas"
-    jitsi_domain: str = "meet.jit.si"
+    jitsi_domain: str = ""
     jitsi_jwt_app_id: str = ""
     jitsi_jwt_app_secret: SecretStr = SecretStr("")
+    # Match the Prosody XMPP_DOMAIN when it differs from the HTTPS hostname.
+    jitsi_jwt_subject: str = ""
     jitsi_jwt_expire_minutes: int = Field(default=60, ge=5, le=240)
     # Enable only after the college Jitsi deployment has a working Jibri pool.
     jitsi_auto_recording_enabled: bool = False
+    # Enable only when this self-hosted Jitsi uses a private transcription backend.
+    jitsi_live_transcription_enabled: bool = False
     jaas_app_id: str = ""
     jaas_api_key_id: str = ""
     # Relative paths are resolved from backend/, never exposed to the browser.
@@ -74,13 +80,18 @@ class Settings(BaseSettings):
     smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
     password_reset_base_url: str = "http://127.0.0.1:5173"
     password_reset_expire_minutes: int = Field(default=30, ge=5, le=120)
-    code_runner_url: str = "https://ce.judge0.com"
+    code_runner_url: str = ""
     code_runner_api_key: SecretStr = SecretStr("")
     code_runner_timeout_ms: int = Field(default=3000, ge=500, le=10000)
 
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     # Operator-approved host -> institution email domain. Registration never enables DNS.
     institution_login_hosts: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("google_client_id")
+    @classmethod
+    def strip_google_client_id(cls, value: str) -> str:
+        return value.strip()
 
     @field_validator("institution_login_hosts")
     @classmethod

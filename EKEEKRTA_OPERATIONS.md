@@ -12,7 +12,7 @@ The Ekeekrta operator portal is separate from every university or training-insti
 - An immutable operator audit trail containing the operator, institution, status change, reason, and time.
 - No access to passwords, API tokens, assignment submissions, marks, meetings, or other tenant academic data.
 
-New institution registrations begin in `pending` status. Their administrator cannot sign in until an Ekeekrta operator approves the institution. Existing institutions are migrated to `active`, preserving their current access.
+New institution registrations prove control of their email domain with a DNS TXT record and then enter `pending` status. Operators see the verified timestamp and should confirm the applicant’s institutional authority before approving access. A legacy pending applicant can submit DNS proof with their original emails and administrator password. Existing active institutions keep access.
 
 ## Create the first platform operator
 

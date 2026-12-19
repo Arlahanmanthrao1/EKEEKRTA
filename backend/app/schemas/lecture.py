@@ -4,6 +4,23 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class LectureCaptionStartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    permissions_confirmed: Literal[True]
+
+
+class LectureCaptionChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message_id: str = Field(min_length=1, max_length=180)
+    elapsed_ms: int = Field(ge=0, le=86_400_000)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class LectureCaptionBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    chunks: list[LectureCaptionChunk] = Field(min_length=1, max_length=24)
+
+
 class LectureTranscriptIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 

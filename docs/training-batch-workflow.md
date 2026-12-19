@@ -33,7 +33,11 @@ A category with no records is excluded rather than fabricated. When the certific
 
 ## Meetings and recordings
 
-Scheduled classes and live sessions carry a `training_batch_id`. The server checks the assigned trainer or an explicit batch membership before granting meeting access or recording attendance. Training recordings use the selected batch folder and the assigned trainer's personal Google Drive connection. No public Drive fallback is used.
+Scheduled classes and live sessions carry a `training_batch_id`. The server checks the assigned trainer or an explicit batch membership before granting meeting or recording access.
+
+Completed training class videos are kept on EKEEKRTA's private media host. On the batch page, a trainer can upload an MP4/WebM for a completed class and confirm it can be shared. A Jibri-imported recording is private until the trainer shares it, or the operator imports it with `--share-with-learners` after confirming permission. Enrolled learners use **My Batches → Classes, recordings and attendance → Watch recording**. Playback uses a short-lived ticket and checks current membership again when serving video ranges. Files previously stored for AI review remain private by default. The normal recording worker no longer sends media to Google Drive.
+
+Local and self-hosted deployments serve the private storage directly. The Vercel backend does not serve video files. Public playback requires the API/media deployment to have access to private storage.
 
 ## Local verification
 

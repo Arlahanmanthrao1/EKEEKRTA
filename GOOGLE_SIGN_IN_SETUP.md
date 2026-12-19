@@ -1,13 +1,7 @@
 # Google college-account sign-in
 
-Deployed on 4 September 2026 to the existing FastAPI + React application. Google authentication
-is optional: normal email/password login still works. A real OAuth Web client ID
-is required before a Google account can be used. No fabricated credentials or
-Google login success are used in the application.
-
-**Current public status:** the option is present at
-https://smart-virtual-lms-frontend-ruby.vercel.app/login, but disabled because no
-`GOOGLE_CLIENT_ID` has been configured. Password login is unaffected.
+Google authentication is optional. The [public login page](https://ekeekrta.vercel.app/login)
+enables the Google button when the backend has a real OAuth Web client ID.
 
 ## Set up your Google client
 
@@ -21,7 +15,7 @@ https://smart-virtual-lms-frontend-ruby.vercel.app/login, but disabled because n
 4. Add these **Authorized JavaScript origins**, with no path or trailing slash:
 
    ```text
-   https://smart-virtual-lms-frontend-ruby.vercel.app
+   https://ekeekrta.vercel.app
    http://localhost:5173
    http://127.0.0.1:5173
    ```

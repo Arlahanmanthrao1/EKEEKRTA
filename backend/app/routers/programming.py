@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.access import course_access, courses_query, resource_access
 from app.core.deps import get_current_user, require_roles
 from app.database import get_db
-from app.integrations.code_runner import execute_code
+from app.integrations.code_runner import code_runner_configured, execute_code
 from app.models.programming import ProgrammingAssessment, ProgrammingSubmission, ProgrammingTestCase
 from app.models.user import User, UserRole
 from app.schemas.programming import CodeRunRequest, CodeSubmitRequest, ProgrammingAssessmentCreate, SUPPORTED_LANGUAGES
@@ -62,6 +62,7 @@ def get_assessment(assessment_id: int, db: Session = Depends(get_db), current_us
     item = resource_access(db, current_user, ProgrammingAssessment, assessment_id)
     course = course_access(db, current_user, item.course_id)
     result = assessment_summary(item, course)
+    result["runner_configured"] = code_runner_configured()
     result["test_cases"] = [{
         "id": test.id, "position": test.position, "is_hidden": test.is_hidden,
         "stdin": None if test.is_hidden and current_user.role == UserRole.student else test.stdin,

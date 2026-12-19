@@ -25,6 +25,7 @@ class InstitutionOut(BaseModel):
     grading_scale_max: float = 10
     passing_grade_point: float = 4
     status: InstitutionStatus = InstitutionStatus.active
+    requested_features: list[str] | None = None
 
 
 class InstitutionThemeUpdate(BaseModel):

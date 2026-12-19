@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Float, func
+from sqlalchemy import Column, Integer, LargeBinary, String, Text, ForeignKey, DateTime, Float, func
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -25,8 +25,17 @@ class Submission(Base):
     assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False)
     student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     file_url = Column(String, nullable=True)
+    file_name = Column(String(255), nullable=True)
+    file_size = Column(Integer, nullable=True)
     submitted_at = Column(DateTime(timezone=True), server_default=func.now())
     marks_obtained = Column(Float, nullable=True)
 
     assignment = relationship("Assignment", back_populates="submissions")
     student = relationship("User")
+
+
+class SubmissionFile(Base):
+    __tablename__ = "submission_files"
+
+    submission_id = Column(Integer, ForeignKey("submissions.id", ondelete="CASCADE"), primary_key=True)
+    content = Column(LargeBinary, nullable=False)

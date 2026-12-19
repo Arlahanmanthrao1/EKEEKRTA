@@ -108,6 +108,18 @@ class AILectureContent(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 
+class AILectureCaptionCapture(Base):
+    """Private finalized caption buffer, scoped to one class."""
+
+    __tablename__ = "ai_lecture_caption_captures"
+
+    session_id = Column(Integer, ForeignKey("class_sessions.id"), primary_key=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id"), nullable=False, index=True)
+    started_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    started_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    chunks = Column(JSON, nullable=False, default=list)
+
+
 class AILectureRecording(Base):
     """Private local recording intake; media is never served by the public API."""
 
@@ -131,6 +143,7 @@ class AILectureRecording(Base):
     drive_web_url = Column(String(2048), nullable=True)
     drive_error_code = Column(String(80), nullable=True)
     drive_uploaded_at = Column(DateTime(timezone=True), nullable=True)
+    learner_visible = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 

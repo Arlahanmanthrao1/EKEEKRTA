@@ -13,23 +13,29 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.access import course_access, tenant
+from app.core.session_lock import lock_course_sessions
 from app.core.recording_storage import prepared_media_path, recording_path, recording_root
 from app.core.deps import get_current_user
 from app.database import get_db
-from app.models.ai import (AIAuditLog, AIKnowledgeSource, AILectureContent,
+from app.models.ai import (AIAuditLog, AIKnowledgeSource, AILectureCaptionCapture, AILectureContent,
                            AILecturePreparationJob, AILectureRecording)
 from app.models.attendance import ClassSession
+from app.models.training import TrainingBatch
 from app.models.user import User, UserRole
 from app.native_ai.lecture_digest import build_digest
 from app.native_ai.model_runtime import model_capabilities
 from app.integrations.google_drive import drive_oauth_configured
+from app.integrations.video import live_transcription_configured
 from app.models.google_drive import GoogleDriveConnection
-from app.schemas.lecture import (LectureContentOut, LecturePublicationIn, LectureReviewIn,
+from app.schemas.lecture import (LectureCaptionBatch, LectureCaptionStartIn,
+                                 LectureContentOut, LecturePublicationIn, LectureReviewIn,
                                  LectureTranscriptIn, LectureRecordingOut,
                                  LectureRecordingCapabilitiesOut,
                                  LectureRecordingPreparationOut)
 
 router = APIRouter(prefix="/ai/lectures", tags=["native-ai-lectures"])
+MAX_CAPTURE_CHUNKS = 5000
+MAX_CAPTURE_CHARACTERS = 100000
 
 
 def _lecture_out(item: AILectureContent, manager: bool) -> LectureContentOut:
@@ -49,6 +55,149 @@ def _manager(db: Session, user: User, course_id: int):
     if user.role not in (UserRole.faculty, UserRole.admin):
         raise HTTPException(403, "Only course faculty or administrators can review lecture transcripts")
     return course_access(db, user, course_id, manage=True)
+
+
+def _managed_caption_session(db: Session, user: User, session_id: int):
+    session = db.get(ClassSession, session_id)
+    if not session:
+        raise HTTPException(404, "Class session not found")
+    _manager(db, user, session.course_id)
+    if session.training_batch_id and user.role == UserRole.faculty:
+        batch = db.get(TrainingBatch, session.training_batch_id)
+        if not batch or batch.trainer_id != user.id:
+            raise HTTPException(403, "Only the assigned trainer can manage this batch transcript")
+    lock_course_sessions(db, session.course_id)
+    db.refresh(session)
+    return session
+
+
+def _caption_transcript(chunks: list[dict]) -> str:
+    # Jitsi may finalize short fragments mid-sentence. Join nearby, unfinished
+    # fragments so the extractive model has enough text to rank.
+    blocks = []
+    for chunk in sorted(chunks, key=lambda row: row["elapsed_ms"]):
+        elapsed, content = chunk["elapsed_ms"], chunk["text"]
+        if blocks:
+            previous_time, previous_text = blocks[-1]
+            if (elapsed - previous_time < 12_000 and len(previous_text) < 300
+                    and not previous_text.endswith((".", "?", "!", "।", "？"))):
+                blocks[-1] = (previous_time, f"{previous_text} {content}")
+                continue
+        blocks.append((elapsed, content))
+    lines = []
+    for elapsed, content in blocks:
+        minutes, seconds = divmod(elapsed // 1000, 60)
+        lines.append(f"[{minutes:02d}:{seconds:02d}] Speaker: {content}")
+    return "\n".join(lines)
+
+
+@router.post("/sessions/{session_id}/live-captions/start")
+def start_caption_capture(session_id: int, payload: LectureCaptionStartIn,
+                          db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    session = _managed_caption_session(db, user, session_id)
+    if not live_transcription_configured():
+        raise HTTPException(503, "Configure the private Jitsi transcription service first")
+    if session.ended_at:
+        raise HTTPException(409, "This class has already ended")
+    capture = db.get(AILectureCaptionCapture, session_id)
+    if capture and capture.started_by != user.id:
+        raise HTTPException(409, "Another instructor already started this transcript capture")
+    if not capture:
+        capture = AILectureCaptionCapture(session_id=session_id, institution_id=tenant(user),
+                                          started_by=user.id, started_at=datetime.now(timezone.utc))
+        db.add(capture)
+        db.add(AIAuditLog(institution_id=tenant(user), user_id=user.id,
+                         event_type="lecture_caption_capture_started",
+                         details={"session_id": session_id, "permissions_confirmed": payload.permissions_confirmed}))
+        db.flush()
+    started = capture.started_at
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    result = {"elapsed_ms": max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000)),
+              "saved_chunks": len(capture.chunks)}
+    db.commit()
+    return result
+
+
+@router.post("/sessions/{session_id}/live-captions")
+def save_caption_chunks(session_id: int, payload: LectureCaptionBatch,
+                        db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _managed_caption_session(db, user, session_id)
+    capture = db.get(AILectureCaptionCapture, session_id)
+    if not capture or capture.started_by != user.id:
+        raise HTTPException(409, "Start this class's caption capture before saving captions")
+    chunks = list(capture.chunks)
+    known = {row["message_id"] for row in chunks}
+    for chunk in payload.chunks:
+        if chunk.message_id in known:
+            continue
+        content = " ".join(chunk.text.split())
+        if content:
+            chunks.append({**chunk.model_dump(), "text": content})
+            known.add(chunk.message_id)
+    if len(chunks) > MAX_CAPTURE_CHUNKS or sum(len(row["text"]) + 20 for row in chunks) > MAX_CAPTURE_CHARACTERS:
+        raise HTTPException(413, "This transcript reached its storage limit. Existing saved captions are available for review.")
+    capture.chunks = chunks
+    db.commit()
+    return {"saved_chunks": len(chunks)}
+
+
+@router.post("/sessions/{session_id}/live-captions/prepare", response_model=LectureContentOut)
+def prepare_live_caption_notes(session_id: int, db: Session = Depends(get_db),
+                               user: User = Depends(get_current_user)):
+    session = _managed_caption_session(db, user, session_id)
+    if session.ended_at is None:
+        raise HTTPException(409, "End the class before preparing lecture notes")
+    existing = db.query(AILectureContent).filter_by(session_id=session_id, institution_id=tenant(user)).first()
+    if existing:
+        if existing.transcript_source in {"jitsi_live_captions", "faculty_corrected_jitsi"}:
+            return _lecture_out(existing, True)
+        raise HTTPException(409, "This class already has a transcript or notes. Its current draft was kept.")
+    capture = db.get(AILectureCaptionCapture, session_id)
+    if not capture or not capture.chunks:
+        raise HTTPException(422, "No finalized captions were saved for this class")
+    transcript = _caption_transcript(capture.chunks)
+    try:
+        digest = build_digest(transcript)
+    except ValueError as error:
+        raise HTTPException(422, f"Saved captions could not produce notes. {error}") from None
+    item = AILectureContent(institution_id=tenant(user), course_id=session.course_id, session_id=session_id,
+                           submitted_by=user.id, transcript=transcript, transcript_source="jitsi_live_captions",
+                           summary=digest, status="draft")
+    db.add(item)
+    db.flush()
+    _audit(db, user, "lecture_caption_draft_prepared", item)
+    db.delete(capture)
+    db.commit()
+    db.refresh(item)
+    return _lecture_out(item, True)
+
+
+@router.delete("/sessions/{session_id}/live-captions", status_code=204)
+def discard_caption_capture(session_id: int, db: Session = Depends(get_db),
+                            user: User = Depends(get_current_user)):
+    session = _managed_caption_session(db, user, session_id)
+    if not session.ended_at:
+        raise HTTPException(409, "End the class before discarding saved captions")
+    capture = db.get(AILectureCaptionCapture, session_id)
+    if capture:
+        db.delete(capture)
+    db.commit()
+
+
+@router.get("/live-captions/course/{course_id}")
+def list_caption_captures(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    _manager(db, user, course_id)
+    query = db.query(AILectureCaptionCapture).join(ClassSession).filter(
+        ClassSession.course_id == course_id, ClassSession.ended_at.is_not(None),
+        AILectureCaptionCapture.institution_id == tenant(user),
+    )
+    if user.role == UserRole.faculty:
+        query = query.outerjoin(TrainingBatch).filter(
+            (ClassSession.training_batch_id.is_(None)) | (TrainingBatch.trainer_id == user.id)
+        )
+    return [{"session_id": capture.session_id, "saved_chunks": len(capture.chunks)}
+            for capture in query.order_by(AILectureCaptionCapture.started_at.desc()).limit(100)]
 
 
 def _audit(db: Session, user: User, event: str, item: AILectureContent):
@@ -183,7 +332,8 @@ def queue_recording_preparation(recording_id: int, db: Session = Depends(get_db)
 
 @router.post("/sessions/{session_id}/recording", response_model=LectureRecordingOut, status_code=201)
 def upload_recording(session_id: int, file: UploadFile = File(...),
-                     permissions_confirmed: bool = Form(...), db: Session = Depends(get_db),
+                     permissions_confirmed: bool = Form(...), share_with_learners: bool = Form(False),
+                     db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
     if os.getenv("VERCEL"):
         raise HTTPException(503, "Recording uploads require a private institution recording worker; Vercel does not store media")
@@ -195,6 +345,12 @@ def upload_recording(session_id: int, file: UploadFile = File(...),
     course = _manager(db, user, session.course_id)
     if session.ended_at is None:
         raise HTTPException(409, "End the class before uploading its recording")
+    if share_with_learners and not session.training_batch_id:
+        raise HTTPException(422, "Only training batch recordings can be shared with learners here")
+    if session.training_batch_id and user.role == UserRole.faculty:
+        batch = db.get(TrainingBatch, session.training_batch_id)
+        if not batch or batch.trainer_id != user.id:
+            raise HTTPException(403, "Only the assigned trainer can upload a batch recording")
     existing = db.query(AILectureRecording).filter(AILectureRecording.session_id == session_id,
                                                     AILectureRecording.institution_id == tenant(user)).first()
     if existing and existing.deleted_at is None:
@@ -239,6 +395,7 @@ def upload_recording(session_id: int, file: UploadFile = File(...),
             existing.size_bytes = size
             existing.sha256 = digest.hexdigest()
             existing.status = "uploaded"
+            existing.learner_visible = share_with_learners
             existing.created_at = datetime.now(timezone.utc)
             existing.deleted_at = None
             item = existing
@@ -247,7 +404,7 @@ def upload_recording(session_id: int, file: UploadFile = File(...),
                                       session_id=session.id, uploaded_by=user.id,
                                       original_filename=filename, content_type=content_type,
                                       storage_key=storage_key, size_bytes=size,
-                                      sha256=digest.hexdigest(), status="uploaded")
+                                      sha256=digest.hexdigest(), status="uploaded", learner_visible=share_with_learners)
             db.add(item)
         db.flush()
         _recording_audit(db, user, "lecture_recording_uploaded", item)
@@ -325,6 +482,8 @@ def submit_transcript(session_id: int, payload: LectureTranscriptIn, db: Session
         if item.transcript_source == "ekeekrta_local_models" or provenance:
             item.transcript_source = "faculty_corrected_local_model"
             digest["model_provenance"] = {**(provenance or {}), "corrected_by_faculty": True}
+        elif item.transcript_source == "jitsi_live_captions":
+            item.transcript_source = "faculty_corrected_jitsi"
         item.summary = digest
         item.status = "draft"
     else:

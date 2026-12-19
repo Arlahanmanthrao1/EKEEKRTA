@@ -31,6 +31,10 @@ class PlatformInstitutionOut(BaseModel):
     status_reason: str | None = None
     created_at: datetime | None = None
     reviewed_at: datetime | None = None
+    ownership_verified_at: datetime | None = None
+    can_activate: bool
+    requested_features: list[str] | None = None
+    requested_feature_labels: list[str] = Field(default_factory=list)
     user_count: int
     course_count: int
     administrator_count: int

@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--recording-directory", required=True)
     parser.add_argument("--session-id", type=int)
     parser.add_argument("--permissions-confirmed", action="store_true", required=True)
+    parser.add_argument("--share-with-learners", action="store_true",
+                        help="Publish to the enrolled batch when institutional sharing permission is confirmed")
     args = parser.parse_args()
     if not settings.jibri_recordings_dir:
         print("Import refused: JIBRI_RECORDINGS_DIR is not configured", file=sys.stderr); return 1
@@ -56,7 +58,8 @@ def main():
         print("Import refused: no ekeekrta_session_id was found; pass --session-id", file=sys.stderr); return 1
     with SessionLocal() as db:
         try:
-            item = ingest_jibri_recording(db, session_id, recordings[0], args.permissions_confirmed)
+            item = ingest_jibri_recording(db, session_id, recordings[0], args.permissions_confirmed,
+                                          args.share_with_learners)
         except (ValueError, RuntimeError) as error:
             print(f"Import refused: {error}", file=sys.stderr); return 1
     print(json.dumps({"recording_id": item.id, "session_id": item.session_id,

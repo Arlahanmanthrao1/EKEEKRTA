@@ -1,5 +1,6 @@
 """Disposable in-memory security fixtures. Never connect to application databases."""
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -127,6 +128,40 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertIsNone(self.db.get(Submission,4).marks_obtained)
         self.assertEqual(self.db.query(Enrollment).count(),5)
 
+    def test_managed_assignment_upload_and_read_are_scoped(self):
+        content = b"%PDF-1.7\nAssignment test"
+        file = {"file": ("report.pdf", content, "application/pdf")}
+        self.assertEqual(self.request("POST", "/assignments/1/upload", 9, files=file).status_code, 403)
+        self.assertEqual(self.request("POST", "/assignments/1/upload", 12, files=file).status_code, 404)
+        result = self.request("POST", "/assignments/1/upload", 3, files=file)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()["file_name"], "report.pdf")
+        self.assertEqual(result.json()["file_size"], len(content))
+        self.assertIsNone(result.json()["file_url"])
+        file_url = f"/assignments/submissions/{result.json()['id']}/file"
+        for user in (1, 2, 3):
+            downloaded = self.request("GET", file_url, user)
+            self.assertEqual(downloaded.content, content)
+            self.assertTrue(downloaded.headers["content-disposition"].startswith("attachment;"))
+            self.assertEqual(downloaded.headers["cache-control"], "private, no-store")
+        self.assertEqual(self.request("GET", file_url, 6).status_code, 404)
+        self.assertEqual(self.request("GET", file_url, 5).status_code, 403)
+        self.assertEqual(self.request("GET", file_url, 10).status_code, 404)
+        self.assertEqual(self.request("GET", "/assignments/submissions/1/file", 2).status_code, 404)
+        graded = self.request("POST", f"/assignments/submissions/{result.json()['id']}/grade?marks=40", 2)
+        self.assertEqual(graded.json()["marks_obtained"], 40)
+
+    def test_invalid_assignment_files_leave_no_submission(self):
+        for name, content, expected in (
+            ("fake.pdf", b"<html>wrong type</html>", 415),
+            ("empty.pdf", b"", 422),
+            ("large.pdf", b"%PDF-" + b"x" * assignments.MAX_UPLOAD_BYTES, 413),
+        ):
+            with self.subTest(file=name):
+                result = self.request("POST", "/assignments/1/upload", 3, files={"file": (name, content)})
+                self.assertEqual(result.status_code, expected, result.text)
+        self.assertEqual(self.db.query(Submission).count(), 4)
+
     def test_faculty_cannot_manage_other_faculty_course(self):
         for path,payload in [("/assignments/",{"course_id":2,"title":"Denied"}),
                              ("/quizzes/",{"course_id":2,"title":"Denied","questions":[]}),
@@ -184,13 +219,29 @@ class InstitutionAccessTest(unittest.TestCase):
     def test_institution_registration_atomicity_and_profile(self):
         uploaded_logo="data:image/png;base64,iVBORw0KGgo="
         payload={"institution":{"institution_type":"training_institution","name":"Test new institution","email":"office@gamma.edu","logo_url":uploaded_logo},
-                 "administrator":{"name":"Test admin","email":"admin@gamma.edu","password":"secure-test-password"}}
-        response=self.request("POST","/institutions/register",None,json=payload)
+                 "administrator":{"name":"Test admin","email":"admin@gamma.edu","password":"secure-test-password"},
+                 "requested_features":["batch_certificates","virtual_classroom"]}
+        def register_with_dns():
+            challenge = self.request("POST", "/institutions/registration-challenge", None, json={
+                "institution_email": payload["institution"]["email"],
+                "administrator_email": payload["administrator"]["email"],
+            }).json()
+            with patch("app.core.institution_ownership.dns.resolver.resolve", return_value=[
+                SimpleNamespace(strings=(challenge["record_value"].encode(),)),
+            ]):
+                return self.request("POST", "/institutions/register", None,
+                                    json={**payload, "ownership_challenge": challenge["challenge"]})
+
+        self.assertEqual(self.request("POST", "/institutions/register", None, json=payload).status_code, 422)
+        self.assertEqual(self.db.query(Institution).count(), 2)
+        response = register_with_dns()
         self.assertEqual(response.status_code,201,response.text)
         ident=response.json()["id"]
         self.assertEqual(self.db.get(Institution,3).logo_url,uploaded_logo)
         self.assertEqual(self.db.get(Institution,3).institution_type,"training_institution")
+        self.assertIsNotNone(self.db.get(Institution, 3).ownership_verified_at)
         self.assertEqual(response.json()["institution"]["institution_type"],"training_institution")
+        self.assertEqual(response.json()["institution"]["requested_features"], ["virtual_classroom", "batch_certificates"])
         self.assertEqual(response.json()["institution"]["status"], "pending")
         self.assertEqual(response.json()["role"],"admin")
         self.assertEqual(self.request("GET", "/users/", ident).status_code, 403)
@@ -230,14 +281,14 @@ class InstitutionAccessTest(unittest.TestCase):
             "department": "Web Development", "program": "Training", "batch": "2026",
             "from_semester": 1, "to_semester": 2}).status_code, 403)
         self.assertNotIn("password",response.text)
-        self.assertEqual(self.request("POST","/institutions/register",None,json=payload).status_code,409)
+        self.assertEqual(register_with_dns().status_code, 409)
         self.assertEqual(self.db.query(Institution).count(),3)
         # An administrator email collision must roll back the new institution too.
         self.db.add(User(name="Test orphan",email="taken@delta.edu",role=UserRole.student,hashed_password="unused"))
         self.db.commit()
         payload["institution"]["email"]="office@delta.edu"
         payload["administrator"]["email"]="taken@delta.edu"
-        self.assertEqual(self.request("POST","/institutions/register",None,json=payload).status_code,409)
+        self.assertEqual(register_with_dns().status_code, 409)
         self.assertEqual(self.db.query(Institution).count(),3)
         update={"name":"Renamed test institution","email":"office@gamma.edu","address":"Test address","logo_url":None}
         self.assertEqual(self.request("PATCH","/institutions/current",ident,json=update).status_code,200)
@@ -246,6 +297,72 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertEqual(self.request("PATCH","/institutions/current",ident,json={**update,"email":"office@beta.edu"}).status_code,422)
         invalid_logo={**update,"logo_url":"data:image/png;base64,bm90LWFuLWltYWdl"}
         self.assertEqual(self.request("PATCH","/institutions/current",ident,json=invalid_logo).status_code,422)
+
+    def test_dns_verification_upgrades_original_pending_application(self):
+        from app.core.security import hash_password
+
+        pending = Institution(name="Original registration", email="office@gamma.edu",
+                              email_domain="gamma.edu", status=InstitutionStatus.pending.value)
+        self.db.add(pending)
+        self.db.flush()
+        administrator = User(name="Original administrator", email="admin@gamma.edu",
+                             role=UserRole.admin, institution_id=pending.id,
+                             hashed_password=hash_password("original-secure-password"))
+        self.db.add(administrator)
+        self.db.commit()
+        challenge = self.request("POST", "/institutions/registration-challenge", None, json={
+            "institution_email": pending.email, "administrator_email": administrator.email,
+        }).json()
+        payload = {
+            "institution": {"name": "Replacement details", "email": pending.email, "institution_type": "university"},
+            "administrator": {"name": "Replacement admin", "email": administrator.email, "password": "wrong-long-password"},
+            "ownership_challenge": challenge["challenge"],
+        }
+        with patch("app.core.institution_ownership.dns.resolver.resolve", return_value=[
+            SimpleNamespace(strings=(challenge["record_value"].encode(),)),
+        ]):
+            self.assertEqual(self.request("POST", "/institutions/register", None, json=payload).status_code, 409)
+            self.assertIsNone(pending.ownership_verified_at)
+            payload["administrator"]["password"] = "original-secure-password"
+            response = self.request("POST", "/institutions/register", None, json=payload)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["id"], administrator.id)
+        self.assertEqual(pending.name, "Original registration")
+        self.assertEqual(pending.status, InstitutionStatus.pending.value)
+        self.assertIsNotNone(pending.ownership_verified_at)
+
+    def test_registration_feature_catalog_and_invalid_selections(self):
+        response = self.request("GET", "/institutions/registration-features", None)
+        self.assertEqual(response.status_code, 200, response.text)
+        catalog = response.json()
+        university = {feature["id"] for feature in catalog["university"]}
+        training = {feature["id"] for feature in catalog["training_institution"]}
+        self.assertIn("erp_integration", university)
+        self.assertNotIn("erp_integration", training)
+        self.assertIn("batch_certificates", training)
+        self.assertNotIn("batch_certificates", university)
+        common = university & training
+        self.assertEqual(common, {
+            "branding", "bulk_accounts", "coursework", "virtual_classroom", "calendar",
+            "assignments", "quizzes", "study_materials", "progress_insights", "ai_assistant",
+            "programming_assessments", "google_sign_in", "password_recovery",
+        })
+        all_choices = self.request("POST", "/institutions/register", None, json={
+            "institution": {"institution_type": "training_institution", "name": "Test Academy", "email": "office@gamma.edu"},
+            "administrator": {"name": "Test Admin", "email": "admin@gamma.edu", "password": "secure-test-password"},
+            "requested_features": sorted(training),
+        })
+        self.assertEqual(all_choices.status_code, 422)
+        self.assertIn("domain verification record", all_choices.text)
+        for choices in (["erp_integration"], ["custom_feature"], ["ai_assistant", "ai_assistant"]):
+            result = self.request("POST", "/institutions/register", None, json={
+                "institution": {"institution_type": "training_institution", "name": "Test Academy",
+                                "email": "office@gamma.edu"},
+                "administrator": {"name": "Test Admin", "email": "admin@gamma.edu", "password": "secure-test-password"},
+                "requested_features": choices,
+            })
+            self.assertEqual(result.status_code, 422)
+            self.assertIn("features available", result.text)
 
     def test_only_admin_can_change_institution_default_theme(self):
         response = self.request("PATCH", "/institutions/current/theme", 1, json={"default_theme": "dark"})

@@ -12,7 +12,7 @@ This matrix is the source of truth for what can be demonstrated from the reposit
 | Password authentication | Implemented | JWT sessions with bcrypt password hashing |
 | Google Workspace sign-in | Configurable | Verifies Google tokens for pre-provisioned accounts; no automatic role/account creation |
 | Password recovery | Configurable | Hashed, expiring, single-use reset tokens; requires SMTP |
-| Public ownership verification | Planned | Registration currently needs stronger domain/email approval and abuse controls |
+| Public ownership verification | Implemented | Expiring DNS TXT challenge followed by platform-operator approval |
 
 ## University workflows
 
@@ -37,7 +37,7 @@ This matrix is the source of truth for what can be demonstrated from the reposit
 | Batch meetings and attendance | Implemented | Scheduled/live classes linked directly to a batch |
 | Progress calculation | Implemented | Uses available stored evidence; categories without records are excluded |
 | Certificate eligibility | Implemented | Batch completion, progress and attendance gates with retained snapshot |
-| Trainer Drive recording folder | Configurable | Trainer connects a personal Google account and selects a batch folder |
+| Learner dashboard recordings | Configurable | Private batch playback on an EKEEKRTA media host, with trainer-controlled sharing |
 | Training analytics | Implemented | Administrator and trainer scopes |
 
 ## Learning management
@@ -45,8 +45,8 @@ This matrix is the source of truth for what can be demonstrated from the reposit
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Courses and enrollment | Implemented | Tenant-aware browsing and explicit enrollment |
-| Assignments | Implemented | Faculty creation, URL-based submission and grading |
-| Managed file upload/storage | Planned | Current assignment submission expects a hosted file URL |
+| Assignments | Implemented | Faculty creation, file or hosted-link submission, and grading |
+| Managed assignment uploads | Implemented | Private PDF, DOCX, PNG, or JPEG uploads up to 3 MiB with authorized downloads |
 | Quizzes | Implemented | Multiple-choice builder and automatic grading; answers hidden before submission |
 | Materials | Implemented | Notes, exams and previous-year-question categories |
 | Calendar and scheduling | Implemented | Role dashboards and optional faculty class scheduling |
@@ -89,6 +89,7 @@ This matrix is the source of truth for what can be demonstrated from the reposit
 | Target-CGPA roadmap | Implemented | Transparent projection, scenarios and stored checkpoints; not an official result |
 | Course question assistant | Implemented | Lexical retrieval with exact citations and refusal when evidence is weak |
 | Lecture digest | Implemented foundation | Extractive draft from verified text, followed by faculty review/publication |
+| Live class transcript capture | Configurable | Requires private self-hosted Jitsi transcription. Captured final captions become a private review draft after class. |
 | Progress/risk insights | Implemented foundation | Explainable stored-evidence thresholds, not predictive machine learning |
 | Voice-controlled UI | Foundation | Recording and executable contract exist; trained institution-owned model is not bundled |
 | Recording preprocessing | Foundation | Private worker can prepare audio/frames; automatic transcription depends on reviewed local models |

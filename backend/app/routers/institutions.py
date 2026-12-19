@@ -1,5 +1,7 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,11 +11,13 @@ from app.models.user import User, UserRole
 from app.schemas.institution import (InstitutionGradingUpdate, InstitutionProfile, InstitutionRegistrationProfile, InstitutionOut,
                                      InstitutionThemeUpdate, DepartmentCreate, DepartmentOut)
 from app.schemas.user import UserCreate, UserOut
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.core.deps import get_current_user, require_roles
 from app.core.access import tenant
 from app.config import settings
 from app.core.institution_domains import request_login_host, institution_for_host
+from app.core.institution_ownership import create_ownership_challenge, registration_domain, verify_ownership_challenge
+from app.core.institution_features import FEATURES_BY_TYPE, MAX_FEATURE_REQUESTS, feature_options
 
 router = APIRouter(prefix="/institutions", tags=["institutions"])
 
@@ -22,27 +26,79 @@ class InstitutionRegistration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     institution: InstitutionRegistrationProfile
     administrator: UserCreate
+    ownership_challenge: str = Field(default="", max_length=2048)
+    requested_features: list[str] | None = Field(default=None, max_length=MAX_FEATURE_REQUESTS)
+
+    def validate_requested_features(self) -> list[str] | None:
+        if self.requested_features is None:
+            return None
+        chosen = set(self.requested_features)
+        allowed = [key for key, _, _ in FEATURES_BY_TYPE[self.institution.institution_type]]
+        if len(chosen) != len(self.requested_features) or not chosen.issubset(allowed):
+            raise HTTPException(422, "Choose distinct features available for your institution type")
+        return [key for key in allowed if key in chosen]
+
+
+class OwnershipChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    institution_email: EmailStr
+    administrator_email: EmailStr
+
+
+@router.get("/registration-features")
+def registration_features():
+    return {kind.value: feature_options(kind) for kind in FEATURES_BY_TYPE}
+
+
+@router.post("/registration-challenge")
+def registration_challenge(payload: OwnershipChallengeRequest, request: Request, response: Response):
+    if request_login_host(request):
+        raise HTTPException(403, "Register new institutions from the main EKEEKRTA site")
+    response.headers["Cache-Control"] = "no-store"
+    return create_ownership_challenge(payload.institution_email.lower(), payload.administrator_email.lower())
 
 
 @router.post("/register", response_model=UserOut, status_code=201)
 def register_institution(payload: InstitutionRegistration, request: Request, db: Session = Depends(get_db)):
-    """Atomically create a new isolated institution and its first administrator.
-
-    This is self-service onboarding, not verification of domain ownership.
-    """
+    """Create a pending institution only after the applicant proves DNS control."""
     if request_login_host(request):
         raise HTTPException(403, "Register new institutions from the main EKEEKRTA site")
     profile, admin = payload.institution, payload.administrator
-    domain = str(profile.email).lower().split("@")[-1]
-    if admin.email.split("@")[-1] != domain:
-        raise HTTPException(422, "Administrator email must use the institution email domain")
+    requested_features = payload.validate_requested_features()
+    institution_email = str(profile.email).lower()
+    domain = registration_domain(institution_email, admin.email)
     if len(admin.password) < 12:
         raise HTTPException(422, "Administrator password must contain at least 12 characters")
     if admin.department:
         raise HTTPException(422, "Create departments after institution registration")
+    if not payload.ownership_challenge:
+        raise HTTPException(422, "Request a domain verification record before submitting your registration")
+    verify_ownership_challenge(institution_email, admin.email, payload.ownership_challenge)
+    verified_at = datetime.now(timezone.utc)
+    existing = db.query(Institution).filter(Institution.email_domain == domain).with_for_update().first()
+    if existing:
+        # Let the original applicant verify a pending pre-upgrade claim without
+        # replacing its profile, administrator, password, or academic records.
+        if existing.status == InstitutionStatus.pending.value and existing.ownership_verified_at is None:
+            applicant = db.query(User).filter(
+                User.institution_id == existing.id, User.role == UserRole.admin, User.email == admin.email,
+            ).first()
+            if (applicant and (existing.email or "").lower() == institution_email
+                    and verify_password(admin.password, applicant.hashed_password)):
+                if requested_features is not None:
+                    if existing.institution_type != profile.institution_type.value:
+                        raise HTTPException(422, "Select the institution type used in your original application")
+                    existing.requested_features = requested_features
+                existing.ownership_verified_at = verified_at
+                db.commit()
+                db.refresh(applicant)
+                return applicant
+        raise HTTPException(409, "This domain is already registered. Use the original pending application details or contact EKEEKRTA support.")
+
     values = profile.model_dump(mode="json")
-    values["email"] = str(profile.email).lower()
-    institution = Institution(**values, email_domain=domain, status=InstitutionStatus.pending.value)
+    values["email"] = institution_email
+    institution = Institution(**values, email_domain=domain, status=InstitutionStatus.pending.value,
+                              ownership_verified_at=verified_at, requested_features=requested_features)
     try:
         db.add(institution)
         db.flush()

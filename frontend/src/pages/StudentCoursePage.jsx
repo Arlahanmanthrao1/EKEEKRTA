@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiFetch } from "../api/client";
+import { AssignmentSubmissionFile, AssignmentSubmissionForm } from "../components/dashboard/AssignmentSubmission";
 import { useAuth } from "../context/AuthContext";
 import DashboardShell, { EmptyState, Icon, StatCard } from "../components/dashboard/DashboardShell";
 import { QuizTaker } from "./StudentDashboard";
@@ -36,8 +37,6 @@ export default function StudentCoursePage() {
   const [data, setData] = useState({ course: null, assignments: [], quizzes: [], materials: [], sessions: [], attendance: [], submissions: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [submitUrls, setSubmitUrls] = useState({});
-  const [submitting, setSubmitting] = useState(null);
   const [activeQuiz, setActiveQuiz] = useState(null);
   const [completedQuizzes, setCompletedQuizzes] = useState({});
 
@@ -75,17 +74,6 @@ export default function StudentCoursePage() {
   }, [data.course, id]);
 
   const submissionFor = assignmentId => data.submissions.find(submission => submission.assignment_id === assignmentId);
-  const submitAssignment = async assignmentId => {
-    const fileUrl = submitUrls[assignmentId];
-    if (!fileUrl) return;
-    setSubmitting(assignmentId); setError("");
-    try {
-      const submission = await apiFetch("/assignments/submit", { method: "POST", body: JSON.stringify({ assignment_id: assignmentId, file_url: fileUrl }) });
-      setData(current => ({ ...current, submissions: [...current.submissions, submission] }));
-      setSubmitUrls(current => ({ ...current, [assignmentId]: "" }));
-    } catch (submitError) { setError(submitError.message); }
-    finally { setSubmitting(null); }
-  };
   const openQuiz = async quiz => {
     setError("");
     try { setActiveQuiz(await apiFetch(`/quizzes/${quiz.id}`)); }
@@ -112,7 +100,7 @@ export default function StudentCoursePage() {
     <section className="stats-grid course-stats"><StatCard icon="assignments" label="Assignments" value={assignments.length} /><StatCard icon="quiz" label="Quizzes" value={quizzes.length} tone="purple" /><StatCard icon="material" label="Notes" value={materialGroups.notes.length} tone="green" /><StatCard icon="material" label="PYQs" value={materialGroups.pyqs.length} tone="amber" /><StatCard icon="check" label="Attendance" value={attendancePercent === null ? "—" : `${attendancePercent}%`} tone={attendancePercent !== null && attendancePercent < 75 ? "red" : "blue"} /></section>
 
     <div className="course-workspace-grid">
-      <section className="card panel-card course-workspace-section" id="assignments"><p className="section-eyebrow">Coursework</p><h2>Assignments</h2>{!assignments.length && <EmptyState>No assignments posted for this course.</EmptyState>}<div className="workspace-record-list">{assignments.map(assignment => { const submission = submissionFor(assignment.id); return <article key={assignment.id}><div className="split-row"><div><h3>{assignment.title}</h3><p>{assignment.due_date ? `Due ${new Date(assignment.due_date).toLocaleString()}` : "No deadline"} · {assignment.max_marks} marks</p></div>{submission && <span className={`pill ${submission.marks_obtained != null ? "pill-ok" : "pill-muted"}`}>{submission.marks_obtained != null ? `${submission.marks_obtained}/${assignment.max_marks}` : "Awaiting grade"}</span>}</div>{assignment.description && <p>{assignment.description}</p>}{!submission && <div className="inline-submit"><input className="field" type="url" aria-label={`File URL for ${assignment.title}`} placeholder="Paste your file URL" value={submitUrls[assignment.id] || ""} onChange={event => setSubmitUrls(current => ({ ...current, [assignment.id]: event.target.value }))} /><button className="btn btn-primary" disabled={submitting === assignment.id || !submitUrls[assignment.id]} onClick={() => submitAssignment(assignment.id)}>{submitting === assignment.id ? "Submitting…" : "Submit assignment"}</button></div>}</article>; })}</div></section>
+      <section className="card panel-card course-workspace-section" id="assignments"><p className="section-eyebrow">Coursework</p><h2>Assignments</h2>{!assignments.length && <EmptyState>No assignments posted for this course.</EmptyState>}<div className="workspace-record-list">{assignments.map(assignment => { const submission = submissionFor(assignment.id); return <article key={assignment.id}><div className="split-row"><div><h3>{assignment.title}</h3><p>{assignment.due_date ? `Due ${new Date(assignment.due_date).toLocaleString()}` : "No deadline"} · {assignment.max_marks} marks</p></div>{submission && <span className={`pill ${submission.marks_obtained != null ? "pill-ok" : "pill-muted"}`}>{submission.marks_obtained != null ? `${submission.marks_obtained}/${assignment.max_marks}` : "Awaiting grade"}</span>}</div>{assignment.description && <p>{assignment.description}</p>}{submission ? <AssignmentSubmissionFile submission={submission} /> : <AssignmentSubmissionForm assignment={assignment} onSubmitted={(saved) => setData(current => ({ ...current, submissions: [...current.submissions, saved] }))} />}</article>; })}</div></section>
 
       <section className="card panel-card course-workspace-section" id="quizzes"><p className="section-eyebrow">Assessment</p><h2>Quizzes</h2>{!quizzes.length && <EmptyState>No quizzes posted for this course.</EmptyState>}<div className="workspace-record-list">{quizzes.map(quiz => <article key={quiz.id}><div className="split-row"><div><h3>{quiz.title}</h3><p>{quiz.total_marks} marks</p></div>{completedQuizzes[quiz.id] !== undefined ? <span className="pill pill-ok">{completedQuizzes[quiz.id].toFixed(0)}%</span> : <button className="btn btn-soft" onClick={() => openQuiz(quiz)}>Take quiz</button>}</div>{activeQuiz?.id === quiz.id && <QuizTaker quiz={activeQuiz} onClose={() => setActiveQuiz(null)} onSubmitted={(quizId, score) => setCompletedQuizzes(current => ({ ...current, [quizId]: score }))} />}</article>)}</div></section>
 

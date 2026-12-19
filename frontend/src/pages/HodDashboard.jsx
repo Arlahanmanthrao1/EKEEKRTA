@@ -73,7 +73,22 @@ export default function HodDashboard() {
 
         <aside className="content-stack">
           {page === "dashboard" && (<section className="card panel-card insight-card"><h3><Icon name="chart" /> Academic insights</h3><div className="insight-item"><strong>{atRisk.length ? "Attention required" : "No risks recorded"}</strong>{atRisk.length ? `${atRisk.length} student${atRisk.length === 1 ? "" : "s"} are below the 75% attendance target.` : "No student with recorded attendance is currently below the target."}</div><div className="insight-item"><strong>Coverage</strong>{percentages.length} of {students.length} students have recorded attendance data.</div></section>)}
-          {page === "courses" && (<section className="card panel-card" id="courses"><div className="section-title-row"><h3>Department courses</h3><Icon name="courses" /></div>{!filteredCourses.length && <p className="footnote">No course matches your search.</p>}{filteredCourses.map((course) => <div className="item-row" key={course.id}><div className="split-row"><strong>{course.name}</strong><span className="course-code">{course.code}</span></div><p className="footnote">{facultyById[course.faculty_id]?.name || "Faculty not assigned"}</p></div>)}</section>)}
+          {page === "courses" && (
+            <section className="section" id="courses">
+              <div className="section-title-row"><h2 className="section-title">Department courses</h2><Icon name="courses" /></div>
+              {!filteredCourses.length && <EmptyState>No course matches your search.</EmptyState>}
+              <div className="course-list course-grid">
+                {filteredCourses.map((course) => (
+                  <article className="card course-card" key={course.id}>
+                    <div className="course-row">
+                      <div><strong className="course-name">{course.name}</strong><span className="course-code">{course.code}</span></div>
+                      <p className="footnote">{facultyById[course.faculty_id]?.name || "Faculty not assigned"}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
         </aside>
       </div>
 

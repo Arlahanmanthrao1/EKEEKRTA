@@ -17,7 +17,6 @@ class TrainingBatchCreate(BaseModel):
     end_date: date
     status: BatchStatus = "planned"
     capacity: int = Field(default=30, ge=1, le=10000)
-    recording_drive_folder_id: str | None = Field(default=None, min_length=10, max_length=180)
     certificate_enabled: bool = True
     certificate_min_progress: float = Field(default=80, ge=0, le=100)
     certificate_min_attendance: float = Field(default=75, ge=0, le=100)
@@ -37,7 +36,6 @@ class TrainingBatchUpdate(BaseModel):
     end_date: date | None = None
     status: BatchStatus | None = None
     capacity: int | None = Field(default=None, ge=1, le=10000)
-    recording_drive_folder_id: str | None = Field(default=None, min_length=10, max_length=180)
     certificate_enabled: bool | None = None
     certificate_min_progress: float | None = Field(default=None, ge=0, le=100)
     certificate_min_attendance: float | None = Field(default=None, ge=0, le=100)
@@ -58,7 +56,6 @@ class TrainingBatchOut(BaseModel):
     certificate_enabled: bool
     certificate_min_progress: float
     certificate_min_attendance: float
-    recording_drive_folder_configured: bool = False
     created_at: datetime
     course_name: str | None = None
     course_code: str | None = None

@@ -1,12 +1,31 @@
+import os
 import smtplib
 import ssl
 from email.message import EmailMessage
+from urllib.parse import urlsplit
 
 from app.config import settings
 
 
 def recovery_email_enabled() -> bool:
-    return bool(settings.smtp_host and settings.smtp_from_email)
+    try:
+        origin = urlsplit(settings.password_reset_base_url.rstrip("/"))
+    except ValueError:
+        return False
+    is_local = origin.hostname in {"localhost", "127.0.0.1", "::1"}
+    on_vercel = bool(os.getenv("VERCEL"))
+    valid_origin = (
+        origin.hostname and not origin.username and not origin.password
+        and not origin.path and not origin.query and not origin.fragment
+        and ((origin.scheme == "https" and (not on_vercel or not is_local))
+             or (origin.scheme == "http" and is_local and not on_vercel))
+    )
+    valid_smtp = (
+        settings.smtp_host.strip() and settings.smtp_from_email.strip()
+        and (not settings.smtp_username or settings.smtp_password.get_secret_value())
+        and (not on_vercel or (settings.smtp_security != "none" and settings.smtp_port != 25))
+    )
+    return bool(valid_origin and valid_smtp)
 
 
 def send_password_reset_email(recipient: str, display_name: str, reset_url: str) -> None:

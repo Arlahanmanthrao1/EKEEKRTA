@@ -99,7 +99,7 @@ def upload_training_recording(db: Session, recording: AILectureRecording,
 
 def process_next_recording_job(db: Session, institution_id: int | None = None,
                                ffmpeg_binary: str = "ffmpeg", frame_interval_seconds: int = 30,
-                               runner=subprocess.run, drive_uploader=upload_file_to_drive) -> dict | None:
+                               runner=subprocess.run) -> dict | None:
     query = db.query(AILecturePreparationJob).filter(AILecturePreparationJob.status == "queued")
     if institution_id is not None:
         query = query.filter(AILecturePreparationJob.institution_id == institution_id)
@@ -132,7 +132,8 @@ def process_next_recording_job(db: Session, institution_id: int | None = None,
         prepared_path = prepared_media_path(recording_root(), recording.storage_key)
         # Never copy changed or truncated media to an external destination.
         verify_recording_file(recording)
-        drive_result = upload_training_recording(db, recording, drive_uploader)
+        # Finalized recordings are delivered inside EKEEKRTA. The preparation
+        # worker does not transfer them to a trainer's external account.
         recording = db.get(AILectureRecording, recording.id)
         job = db.get(AILecturePreparationJob, job.id)
         audio_path = prepared_path / "audio.wav"
@@ -202,7 +203,7 @@ def process_next_recording_job(db: Session, institution_id: int | None = None,
                       "transcript_created": notes_created if capabilities["speech_model_available"] else False,
                       "notes_created": notes_created if capabilities["speech_model_available"] else False,
                       "slide_ocr_used": bool(slides) if capabilities["speech_model_available"] else False,
-                      "drive_upload_status": drive_result["status"]}
+                      "drive_upload_status": recording.drive_upload_status}
         job.finished_at = datetime.now(timezone.utc)
         db.commit()
         return {"job_id": job.id, "status": job.status, "stage": job.stage,

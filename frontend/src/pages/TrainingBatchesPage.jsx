@@ -3,12 +3,11 @@ import { Link } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import DashboardShell, { EmptyState, StatCard } from "../components/dashboard/DashboardShell";
-import GoogleDriveFolderPicker from "../components/GoogleDriveFolderPicker";
 import "../styles/dashboard.css";
 import "../styles/training.css";
 
 const emptyBatch = { course_id: "", trainer_id: "", name: "", code: "", start_date: "",
-  end_date: "", status: "planned", capacity: 30, recording_drive_folder_id: "",
+  end_date: "", status: "planned", capacity: 30,
   certificate_enabled: true, certificate_min_progress: 80, certificate_min_attendance: 75 };
 
 export default function TrainingBatchesPage() {
@@ -55,7 +54,6 @@ export default function TrainingBatchesPage() {
         certificate_min_attendance: Number(form.certificate_min_attendance) };
       if (user.role === "faculty") delete payload.trainer_id;
       else payload.trainer_id = Number(payload.trainer_id);
-      if (!payload.recording_drive_folder_id) delete payload.recording_drive_folder_id;
       await apiFetch("/training/batches", { method: "POST", body: JSON.stringify(payload) });
       setForm(emptyBatch); setNotice("Batch created. You can now add learners, modules and classes.");
       setReload(value => value + 1);
@@ -109,7 +107,6 @@ export default function TrainingBatchesPage() {
           <label className="field-label">Batch code<input className="field" required minLength={2} maxLength={80} value={form.code} onChange={event => setForm({ ...form, code: event.target.value.toUpperCase() })} placeholder="FS-OCT-26-A" /></label>
           <div className="two-field-row"><label className="field-label">Start date<input className="field" type="date" required value={form.start_date} onChange={event => setForm({ ...form, start_date: event.target.value })} /></label><label className="field-label">End date<input className="field" type="date" required value={form.end_date} min={form.start_date} onChange={event => setForm({ ...form, end_date: event.target.value })} /></label></div>
           <div className="two-field-row"><label className="field-label">Status<select className="field" value={form.status} onChange={event => setForm({ ...form, status: event.target.value })}><option value="planned">Planned</option><option value="active">Active</option></select></label><label className="field-label">Capacity<input className="field" type="number" min="1" max="10000" required value={form.capacity} onChange={event => setForm({ ...form, capacity: event.target.value })} /></label></div>
-          {user.role === "faculty" && <GoogleDriveFolderPicker value={form.recording_drive_folder_id} onChange={value => setForm({ ...form, recording_drive_folder_id: value })} />}
           <details><summary>Certificate rules</summary><div className="two-field-row"><label className="field-label">Minimum progress %<input className="field" type="number" min="0" max="100" value={form.certificate_min_progress} onChange={event => setForm({ ...form, certificate_min_progress: event.target.value })} /></label><label className="field-label">Minimum attendance %<input className="field" type="number" min="0" max="100" value={form.certificate_min_attendance} onChange={event => setForm({ ...form, certificate_min_attendance: event.target.value })} /></label></div></details>
           <button className="btn btn-primary" disabled={busy || !courses.length}>{busy ? "Creating…" : "Create batch"}</button>
         </form>

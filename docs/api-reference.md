@@ -74,6 +74,10 @@ Authorization: Bearer <access-token>
 
 Google login sends a Google ID token to `/auth/google`. The backend verifies its signature, audience and email before matching an existing EKEEKRTA account. It never provisions a role from Google claims.
 
+New institution registration starts with `POST /institutions/registration-challenge` using the official contact and proposed administrator emails on the same domain. The response gives an expiring signed challenge and the DNS TXT record to publish. `POST /institutions/register` requires that challenge and checks the TXT record before creating a pending institution. Platform operators can approve a new application only after DNS ownership is verified.
+
+Enrolled students can submit a multipart `file` to `POST /assignments/{assignment_id}/upload` (PDF, DOCX, PNG, or JPEG, up to 3 MiB) or continue to submit a hosted URL. The submission response includes the filename and size for managed uploads. `GET /assignments/submissions/{submission_id}/file` checks the current user's access and returns a private attachment.
+
 ## AI action pattern
 
 AI-assisted writes use a two-step workflow:

@@ -52,6 +52,8 @@ def ensure_schema_compatibility():
             "created_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
             "reviewed_at": "TIMESTAMP",
             "reviewed_by": "INTEGER REFERENCES users(id)",
+            "ownership_verified_at": "TIMESTAMP",
+            "requested_features": "JSON",
         },
         "users": {
             "program": "VARCHAR", "batch": "VARCHAR", "semester_number": "INTEGER", "section": "VARCHAR",
@@ -60,6 +62,7 @@ def ensure_schema_compatibility():
             "erp_password_initialized": "BOOLEAN NOT NULL DEFAULT FALSE",
             "session_version": "INTEGER NOT NULL DEFAULT 0",
         },
+        "submissions": {"file_name": "VARCHAR(255)", "file_size": "INTEGER"},
         "courses": {
             "course_type": "VARCHAR NOT NULL DEFAULT 'academic'", "program": "VARCHAR", "batch": "VARCHAR",
             "recording_drive_folder_id": "VARCHAR(180)",
@@ -68,6 +71,7 @@ def ensure_schema_compatibility():
             "credits": "FLOAT",
         },
         "ai_lecture_recordings": {
+            "learner_visible": "BOOLEAN NOT NULL DEFAULT FALSE",
             "drive_upload_status": "VARCHAR(24) NOT NULL DEFAULT 'not_applicable'",
             "drive_file_id": "VARCHAR(180)", "drive_web_url": "VARCHAR(2048)",
             "drive_error_code": "VARCHAR(80)", "drive_uploaded_at": "TIMESTAMP",

@@ -1,6 +1,9 @@
 """Disposable coverage for training batch isolation and delivery workflows."""
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,7 +18,8 @@ from app.models.course import Course
 from app.models.institution import Department, Institution, InstitutionType
 from app.models.training import TrainingBatchEnrollment
 from app.models.user import User, UserRole
-from app.routers import attendance, schedule, training
+from app.config import settings
+from app.routers import attendance, lectures, schedule, training
 
 
 class TrainingBatchTest(unittest.TestCase):
@@ -38,10 +42,12 @@ class TrainingBatchTest(unittest.TestCase):
         self.db.add(Course(id=1, institution_id=1, name="Full Stack", code="FS", department="Software", course_type="academic", enrollment_mode="elective"))
         self.db.commit()
         api = FastAPI()
-        for module in (training, attendance, schedule): api.include_router(module.router)
+        for module in (training, attendance, schedule, lectures): api.include_router(module.router)
         api.dependency_overrides[get_db] = lambda: self.db
         self.client = TestClient(api)
-        self.addCleanup(self.client.close); self.addCleanup(self.db.close); self.addCleanup(self.engine.dispose)
+        self.addCleanup(self.engine.dispose)
+        self.addCleanup(self.db.close)
+        self.addCleanup(self.client.close)
 
     def request(self, method, path, user=1, **kwargs):
         token = create_access_token({"sub": str(user)})
@@ -89,6 +95,40 @@ class TrainingBatchTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["training_batch_id"], batch["id"])
+
+    def test_recording_upload_playback_and_membership_revocation(self):
+        batch = self.create_batch()
+        path = f"/training/batches/{batch['id']}"
+        self.request("POST", f"{path}/learners", json={"student_id": 3})
+        session = self.request("POST", "/attendance/sessions", user=2,
+                               json={"course_id": 1, "training_batch_id": batch["id"]}).json()
+        session_id = session["id"]
+        self.assertEqual(self.request("PATCH", f"/attendance/sessions/{session_id}/end", user=2).status_code, 200)
+        test_video = b"\x00\x00\x00\x18ftypisom" + b"0" * 120
+        with TemporaryDirectory() as folder, patch.object(settings, "recording_storage_dir", str(Path(folder))):
+            added = self.request("POST", f"/ai/lectures/sessions/{session_id}/recording", user=2,
+                                 files={"file": ("class.mp4", test_video, "video/mp4")},
+                                 data={"permissions_confirmed": "true"})
+            self.assertEqual(added.status_code, 201, added.text)
+            self.assertFalse(self.request("GET", f"{path}/classes", user=3).json()["sessions"][0]["recording_available"])
+            self.assertEqual(self.request("POST", f"{path}/classes/{session_id}/playback", user=3).status_code, 404)
+            self.assertEqual(self.request("PATCH", f"{path}/classes/{session_id}/recording-visibility?visible=true", user=3).status_code, 403)
+            self.assertEqual(self.request("PATCH", f"{path}/classes/{session_id}/recording-visibility?visible=true", user=2).status_code, 200)
+            self.assertTrue(self.request("GET", f"{path}/classes", user=3).json()["sessions"][0]["recording_available"])
+            self.assertEqual(self.request("POST", f"{path}/classes/{session_id}/playback", user=4).status_code, 404)
+            playback = self.request("POST", f"{path}/classes/{session_id}/playback", user=3)
+            self.assertEqual(playback.status_code, 200, playback.text)
+            ticket = playback.json()["ticket"]
+            video_path = f"{path}/classes/{session_id}/recording"
+            served = self.client.get(video_path, params={"ticket": ticket}, headers={"Range": "bytes=4-7"})
+            self.assertEqual(served.status_code, 206, served.text)
+            self.assertEqual(served.content, b"ftyp")
+            self.assertEqual(served.headers["cache-control"], "private, no-store")
+            self.assertEqual(self.client.get(video_path, params={"ticket": ticket}, headers={"Range": "bytes=200-"}).status_code, 416)
+            self.assertEqual(self.client.get(video_path, params={"ticket": "invalid"}).status_code, 401)
+            self.db.query(TrainingBatchEnrollment).filter_by(batch_id=batch["id"], student_id=3).delete()
+            self.db.commit()
+            self.assertEqual(self.client.get(video_path, params={"ticket": ticket}).status_code, 404)
 
     def test_university_cannot_open_training_workspace(self):
         self.assertEqual(self.request("GET", "/training/batches", user=5).status_code, 404)

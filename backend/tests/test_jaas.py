@@ -162,7 +162,7 @@ class JaaSTest(unittest.TestCase):
         self.read_key.return_value = "invalid private key"
         self.assertEqual(self.connect().status_code, 503)
 
-    def test_explicit_public_or_college_server_mode(self):
+    def test_self_hosted_teacher_and_student_permissions(self):
         with patch.object(settings, "video_provider", "jitsi"), patch.object(settings, "jitsi_domain", "meet.college.example"), patch.object(settings, "jitsi_auto_recording_enabled", True), patch.object(settings, "jitsi_jwt_app_id", "ekeekrta"), patch.object(settings, "jitsi_jwt_app_secret", SecretStr("test-jitsi-secret")):
             response = self.connect()
             self.assertEqual(response.status_code, 200)
@@ -183,13 +183,35 @@ class JaaSTest(unittest.TestCase):
             self.assertEqual(self.connect().status_code, 503)
         self.read_key.assert_not_called()
 
+    def test_local_jitsi_matches_the_private_xmpp_domain_and_exact_room(self):
+        with (patch.object(settings, "video_provider", "jitsi"),
+              patch.object(settings, "jitsi_domain", "localhost:8443"),
+              patch.object(settings, "jitsi_jwt_subject", "meet.jitsi"),
+              patch.object(settings, "jitsi_jwt_app_id", "ekeekrta"),
+              patch.object(settings, "jitsi_jwt_app_secret", SecretStr("test-jitsi-secret"))):
+            response = self.connect()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["script_url"], "https://localhost:8443/external_api.js")
+        claims = jwt.decode(response.json()["jwt"], "test-jitsi-secret", algorithms=["HS256"],
+                            audience="ekeekrta", issuer="ekeekrta", subject="meet.jitsi")
+        self.assertEqual(claims["room"], "lms-testroom")
+        self.assertIs(claims["context"]["room"]["regex"], False)
+
+    def test_self_hosted_settings_reject_public_services_and_malformed_authorities(self):
+        with (patch.object(settings, "video_provider", "jitsi"),
+              patch.object(settings, "jitsi_jwt_app_id", "ekeekrta"),
+              patch.object(settings, "jitsi_jwt_app_secret", SecretStr("test-jitsi-secret"))):
+            for host in ("", "Meet.Jit.Si.:443", "rooms.8x8.vc", "https://localhost:8443", "localhost:65536"):
+                with self.subTest(host=host), patch.object(settings, "jitsi_domain", host):
+                    self.assertEqual(self.connect().status_code, 503)
+
     def test_cloud_secret_key_without_local_file(self):
         with patch.object(settings, "jaas_private_key", SecretStr(self.private.replace("\n", "\\n"))), patch.object(settings, "jaas_private_key_path", ""):
             response = self.connect()
             self.assertEqual(self.decode(response)["context"]["user"]["moderator"], "false")
             self.read_key.assert_not_called()
 
-    def test_training_auto_recording_requires_drive_destination_and_worker_credentials(self):
+    def test_training_auto_recording_works_without_drive(self):
         self.db.get(Institution, 1).institution_type = InstitutionType.training_institution.value
         self.db.commit()
         options = [patch.object(settings, "video_provider", "jitsi"),
@@ -198,19 +220,7 @@ class JaaSTest(unittest.TestCase):
                    patch.object(settings, "jitsi_jwt_app_id", "ekeekrta"),
                    patch.object(settings, "jitsi_jwt_app_secret", SecretStr("test-jitsi-secret"))]
         for option in options: option.start(); self.addCleanup(option.stop)
-        missing = self.connect(1).json()["recording"]
-        self.assertFalse(missing["available"])
-        self.assertIn("no Google Drive recording folder", missing["reason"])
-        self.db.get(Course, 1).recording_drive_folder_id = "Folder_1234567890"
-        self.db.commit()
-        from app.models.google_drive import GoogleDriveConnection
-        from app.core.secret_box import encrypt_secret
-        self.db.add(GoogleDriveConnection(institution_id=1, user_id=1,
-            google_email="trainer@alpha.edu", encrypted_refresh_token=encrypt_secret("refresh-token"),
-            scopes="https://www.googleapis.com/auth/drive.file"))
-        self.db.commit()
-        with patch("app.integrations.video.drive_oauth_configured", return_value=True):
-            ready = self.connect(1).json()["recording"]
+        ready = self.connect(1).json()["recording"]
         self.assertTrue(ready["available"])
         self.assertTrue(ready["auto_start"])
         self.assertIsNone(ready["reason"])

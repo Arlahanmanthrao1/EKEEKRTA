@@ -1,8 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
+from io import BytesIO
+from pathlib import PurePosixPath
+from urllib.parse import quote
+from zipfile import BadZipFile, ZipFile
 
 from app.database import get_db
-from app.models.assignment import Assignment, Submission
+from app.models.assignment import Assignment, Submission, SubmissionFile
 from app.models.user import User, UserRole
 from app.schemas.assignment import AssignmentCreate, AssignmentOut, SubmissionCreate, SubmissionOut
 from app.core.deps import get_current_user, require_roles
@@ -13,6 +17,30 @@ import math
 from datetime import timezone
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
+MAX_UPLOAD_BYTES = 3 * 1024 * 1024
+FILE_SIGNATURES = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff"}
+
+
+def validate_upload(name: str, content: bytes) -> str:
+    name = PurePosixPath(name.replace("\\", "/")).name.strip()
+    if not name or len(name) > 255 or not name.isprintable():
+        raise HTTPException(422, "Choose a file with a valid name (up to 255 characters).")
+    if not content:
+        raise HTTPException(422, "The file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Assignment files must be 3 MiB or smaller.")
+
+    extension = PurePosixPath(name).suffix.lower()
+    if extension in FILE_SIGNATURES and content.startswith(FILE_SIGNATURES[extension]):
+        return name
+    if extension == ".docx":
+        try:
+            with ZipFile(BytesIO(content)) as package:
+                if {"[Content_Types].xml", "word/document.xml"}.issubset(package.namelist()):
+                    return name
+        except BadZipFile:
+            pass
+    raise HTTPException(415, "Upload a valid PDF, Word (.docx), PNG, or JPEG file.")
 
 
 @router.post("/", response_model=AssignmentOut, status_code=201)
@@ -80,6 +108,61 @@ def submit_assignment(
     db.commit()
     db.refresh(submission)
     return submission
+
+
+@router.post("/{assignment_id}/upload", response_model=SubmissionOut, status_code=201)
+def upload_assignment(
+    assignment_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.student)),
+):
+    resource_access(db, current_user, Assignment, assignment_id)
+    try:
+        content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    finally:
+        file.file.close()
+    name = validate_upload(file.filename or "", content)
+    submission = Submission(
+        assignment_id=assignment_id, student_id=current_user.id,
+        file_name=name, file_size=len(content),
+    )
+    db.add(submission)
+    db.flush()
+    db.add(SubmissionFile(submission_id=submission.id, content=content))
+    db.commit()
+    db.refresh(submission)
+    return submission
+
+
+@router.get("/submissions/{submission_id}/file")
+def download_submission_file(
+    submission_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.student, UserRole.faculty, UserRole.admin)),
+):
+    submission = db.get(Submission, submission_id)
+    if not submission or not submission.file_name:
+        raise HTTPException(404, "Submission file not found")
+    is_student = current_user.role == UserRole.student
+    if is_student and submission.student_id != current_user.id:
+        raise HTTPException(404, "Submission file not found")
+    assignment = resource_access(db, current_user, Assignment, submission.assignment_id, manage=not is_student)
+    student = db.get(User, submission.student_id)
+    if not student or student.institution_id != tenant(current_user):
+        raise HTTPException(404, "Submission file not found")
+    if current_user.role == UserRole.faculty and not db.query(Enrollment).filter(
+        Enrollment.course_id == assignment.course_id, Enrollment.student_id == student.id,
+    ).first():
+        raise HTTPException(403, "Student is no longer enrolled in your course")
+    stored = db.get(SubmissionFile, submission_id)
+    if not stored:
+        raise HTTPException(404, "Submission file not found")
+    return Response(stored.content, media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(submission.file_name, safe='')}",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/submissions/{submission_id}/grade", response_model=SubmissionOut)

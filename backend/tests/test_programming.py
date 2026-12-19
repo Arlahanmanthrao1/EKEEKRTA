@@ -9,7 +9,9 @@ from sqlalchemy.pool import StaticPool
 
 import app.models
 from app.core.security import create_access_token
+from app.config import settings
 from app.database import Base, get_db
+from app.integrations.code_runner import execute_code
 from app.models import Course, Enrollment, Institution, ProgrammingSubmission, User, UserRole
 from app.routers import programming
 
@@ -53,6 +55,34 @@ class ProgrammingAssessmentTest(unittest.TestCase):
         self.assertIsNone(detail["test_cases"][1]["stdin"])
         self.assertIsNone(detail["test_cases"][1]["expected_output"])
         self.assertIn(self.request("GET",f"/programming/assessments/{assessment_id}",3).status_code,(403,404))
+
+    def test_unconfigured_runner_never_submits_to_a_provider(self):
+        assessment_id = self.create().json()["id"]
+        with patch.object(settings, "code_runner_url", ""), patch("app.integrations.code_runner.httpx.post") as post:
+            detail = self.request("GET", f"/programming/assessments/{assessment_id}", 2)
+            self.assertFalse(detail.json()["runner_configured"])
+            result = self.request("POST", "/programming/run", 2, json={
+                "assessment_id": assessment_id, "language": "python", "source_code": "print(1)", "stdin": "",
+            })
+            self.assertEqual(result.status_code, 503)
+            post.assert_not_called()
+
+    def test_runner_sends_network_disabled_and_reads_the_judge_result(self):
+        with (
+            patch.object(settings, "code_runner_url", "https://runner.example.edu"),
+            patch("app.integrations.code_runner.time.sleep"),
+            patch("app.integrations.code_runner.httpx.post") as enqueue,
+            patch("app.integrations.code_runner.httpx.get") as poll,
+        ):
+            enqueue.return_value.json.return_value = {"token": "test-run-1"}
+            poll.return_value.json.side_effect = [
+                {"status_id": 2},
+                {"status_id": 3, "status": {"description": "Accepted"}, "stdout": "42\n"},
+            ]
+            result = execute_code("python", "print(42)")
+            self.assertEqual((result["output"], result["exit_code"]), ("42\n", 0))
+            self.assertIs(enqueue.call_args.kwargs["json"]["enable_network"], False)
+            self.assertEqual(poll.call_count, 2)
 
     @patch("app.routers.programming.time.sleep", return_value=None)
     @patch("app.routers.programming.execute_code")

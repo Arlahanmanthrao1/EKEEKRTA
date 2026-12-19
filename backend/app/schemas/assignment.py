@@ -34,4 +34,6 @@ class SubmissionOut(BaseModel):
     assignment_id: int
     student_id: int
     file_url: str | None = None
+    file_name: str | None = None
+    file_size: int | None = None
     marks_obtained: float | None = None
