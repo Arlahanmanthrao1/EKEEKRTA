@@ -7,6 +7,7 @@
 .sidebar-platform { padding: 0 10px 28px; }
 .sidebar-platform .platform-logo { gap: 10px; }
 .sidebar-platform .platform-wordmark { font-size: 1rem; }
+:root[data-theme="dark"] .sidebar-platform .platform-wordmark { color: #fff; }
 .sidebar-platform .platform-mark { width: 34px; height: 34px; }
 .platform-signature { display: flex; align-items: center; gap: 8px; margin: 22px 10px 12px; color: var(--ink-muted); font-size: .75rem; line-height: 1.5; }
 .platform-signature .platform-mark { width: 25px; height: 25px; }
