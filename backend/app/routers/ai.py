@@ -31,10 +31,11 @@ from app.native_ai.intent_model import model
 from app.native_ai.content_generator import ContentDraftError, build_assignment_draft, build_quiz_draft
 from app.native_ai.course_retrieval import retrieve
 from app.native_ai.progress_intelligence import build_progress_insights
+from app.native_ai.study_resources import recommend
 from app.native_ai.model_runtime import run_voice_command_model, voice_model_capabilities
 from app.schemas.ai import (AIBulkAccountsIn, AICapabilitiesOut, AIActionOut, AICGPAPlanIn, AICommandIn,
                             AICommandOut, AICorrectionIn, AIContentDraftIn, AICourseQuestionIn, AIVoiceCommandOut,
-                            AIKnowledgePublicationIn, AIKnowledgeSourceIn, AI_INTENTS)
+                            AIKnowledgePublicationIn, AIKnowledgeSourceIn, AIStudyResourcesIn, AI_INTENTS)
 
 router = APIRouter(prefix="/ai", tags=["native-ai"])
 
@@ -879,6 +880,13 @@ def archive_knowledge_source(source_id: int, db: Session = Depends(get_db),
     db.commit()
 
 
+@router.post("/study-resources")
+def recommend_study_resources(payload: AIStudyResourcesIn, db: Session = Depends(get_db),
+                              user: User = Depends(get_current_user)):
+    course = course_access(db, user, payload.course_id)
+    return {"resources": recommend(course.name, payload.topic)}
+
+
 @router.post("/course-question", response_model=AICommandOut, status_code=201)
 def answer_course_question(payload: AICourseQuestionIn, db: Session = Depends(get_db),
                            user: User = Depends(get_current_user)):
@@ -901,7 +909,7 @@ def answer_course_question(payload: AICourseQuestionIn, db: Session = Depends(ge
            {"course_id": course.id, "answered": result["answered"],
             "citation_count": len(result["citations"]), "external_model": False})
     db.commit(); db.refresh(action)
-    message = "Answer found in approved course sources." if result["answered"] else result["answer"]
+    message = "Related passages found in approved course sources." if result["answered"] else result["answer"]
     return {"message": message, "action": action}
 
 

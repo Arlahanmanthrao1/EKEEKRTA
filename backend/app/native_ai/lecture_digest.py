@@ -39,6 +39,10 @@ class Statement:
         return bool(self.tokens and not self.features[-1] and not self.text.endswith(("?", "？")))
 
 
+class InsufficientLectureContent(ValueError):
+    """The transcript does not contain enough usable teaching content."""
+
+
 def _tokens(text: str) -> frozenset[str]:
     return frozenset(word for word in _TOKEN.findall(text.casefold()) if word not in STOP_WORDS)
 
@@ -58,7 +62,7 @@ def transcript_statements(transcript: str) -> list[Statement]:
             if len(text) >= 30:
                 excerpts.append((text, timestamp, _tokens(text)))
     if len(excerpts) < 3:
-        raise ValueError("Add at least three complete lecture statements before creating notes")
+        raise InsufficientLectureContent("Add at least three complete lecture statements before creating notes")
 
     counts = Counter(token for _, _, tokens in excerpts for token in tokens)
     maximum = max(counts.values(), default=1)
@@ -81,7 +85,7 @@ def select_notes(statements: list[Statement], weights: tuple[float, ...]) -> lis
     selected = []
     remaining = [row for row in statements if row.eligible]
     if not remaining:
-        raise ValueError("Add lecture content with complete teaching statements to create reviewable notes")
+        raise InsufficientLectureContent("Add lecture content with complete teaching statements to create reviewable notes")
     while remaining and len(selected) < MAX_NOTES:
         def score(row):
             overlap = max((len(row.tokens & note.tokens) / len(row.tokens | note.tokens)

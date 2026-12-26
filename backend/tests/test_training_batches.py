@@ -15,11 +15,12 @@ import app.models
 from app.core.security import create_access_token
 from app.database import Base, get_db
 from app.models.course import Course
+from app.models.attendance import Attendance, ClassSession
 from app.models.institution import Department, Institution, InstitutionType
 from app.models.training import TrainingBatchEnrollment
 from app.models.user import User, UserRole
 from app.config import settings
-from app.routers import attendance, lectures, schedule, training
+from app.routers import assignments, attendance, course_integrations, lectures, schedule, training
 
 
 class TrainingBatchTest(unittest.TestCase):
@@ -42,7 +43,8 @@ class TrainingBatchTest(unittest.TestCase):
         self.db.add(Course(id=1, institution_id=1, name="Full Stack", code="FS", department="Software", course_type="academic", enrollment_mode="elective"))
         self.db.commit()
         api = FastAPI()
-        for module in (training, attendance, schedule, lectures): api.include_router(module.router)
+        for module in (training, attendance, schedule, lectures, course_integrations, assignments):
+            api.include_router(module.router)
         api.dependency_overrides[get_db] = lambda: self.db
         self.client = TestClient(api)
         self.addCleanup(self.engine.dispose)
@@ -77,6 +79,29 @@ class TrainingBatchTest(unittest.TestCase):
         self.assertEqual(certificate.status_code, 201, certificate.text)
         self.assertTrue(certificate.json()["certificate_number"].startswith("EKT-"))
 
+    def test_reenrollment_respects_capacity_and_roster_is_private(self):
+        batch = self.create_batch()
+        members = f"/training/batches/{batch['id']}/learners"
+        self.assertEqual(self.request("POST", members, json={"student_id": 3}).status_code, 201)
+        self.assertEqual(self.request("GET", members, user=3).status_code, 403)
+        self.assertEqual(self.request("GET", members, user=2).status_code, 200)
+        self.assertEqual(self.request("DELETE", f"{members}/3").status_code, 204)
+        self.assertEqual(self.request("POST", members, json={"student_id": 4}).status_code, 201)
+        self.assertEqual(self.request("POST", members, json={"student_id": 3}).status_code, 409)
+        self.assertEqual(self.request("DELETE", f"{members}/4").status_code, 204)
+        self.assertEqual(self.request("POST", members, json={"student_id": 3}).status_code, 201)
+
+    def test_csv_rejects_conflicting_learner_identifiers_and_null_batch_settings(self):
+        batch = self.create_batch()
+        path = f"/training/batches/{batch['id']}"
+        response = self.request("POST", f"{path}/learners/csv", files={
+            "file": ("learners.csv", "email,institutional_id\none@skills.example,L002\n", "text/csv"),
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["added"], 0)
+        self.assertEqual(len(response.json()["errors"]), 1)
+        self.assertEqual(self.request("PATCH", path, json={"capacity": None}).status_code, 422)
+
     def test_sessions_require_explicit_batch_membership(self):
         batch = self.create_batch()
         self.request("POST", f"/training/batches/{batch['id']}/learners", json={"student_id": 3})
@@ -86,6 +111,62 @@ class TrainingBatchTest(unittest.TestCase):
         self.assertEqual(session.json()["training_batch_id"], batch["id"])
         self.assertEqual(self.request("GET", f"/attendance/sessions/detail/{session.json()['id']}", user=3).status_code, 200)
         self.assertIn(self.request("GET", f"/attendance/sessions/detail/{session.json()['id']}", user=4).status_code, (403, 404))
+
+    def test_training_attendance_counts_finalized_classes_and_scopes_learners(self):
+        batch_id = self.create_batch()["id"]
+        self.request("POST", f"/training/batches/{batch_id}/learners", json={"student_id": 3})
+        membership = self.db.query(TrainingBatchEnrollment).filter_by(batch_id=batch_id, student_id=3).one()
+        now = datetime.now(timezone.utc)
+        membership.enrolled_at = now - timedelta(days=3)
+        self.db.add_all([
+            ClassSession(id=11, course_id=1, training_batch_id=batch_id, jitsi_room_id="finished-1",
+                         scheduled_at=now - timedelta(days=2), ended_at=now),
+            ClassSession(id=12, course_id=1, training_batch_id=batch_id, jitsi_room_id="finished-2",
+                         scheduled_at=now - timedelta(days=1), ended_at=now),
+            ClassSession(id=13, course_id=1, training_batch_id=batch_id, jitsi_room_id="live",
+                         scheduled_at=now),
+            ClassSession(id=14, course_id=1, training_batch_id=batch_id, jitsi_room_id="old",
+                         scheduled_at=now - timedelta(days=4), ended_at=now - timedelta(days=4)),
+        ])
+        self.db.flush()
+        # Historical duplicate rows must never count as two attended classes.
+        self.db.add_all([Attendance(session_id=11, student_id=3, present=True),
+                         Attendance(session_id=11, student_id=3, present=True)])
+        self.db.commit()
+        report = "/training/attendance?detailed=true"
+        for role, held in [(1, 3), (2, 3), (3, 2)]:
+            result = self.request("GET", report, user=role)
+            self.assertEqual(result.status_code, 200, result.text)
+            row = result.json()
+            self.assertEqual((row["held"], row["attended"], row["missed"], row["percentage"]), (held, 1, 1, 50.0))
+            self.assertEqual(len(row["batches"][0]["learners"]), 0 if role == 3 else 1)
+        self.assertEqual(self.request("GET", report, user=4).json()["batches"], [])
+        self.assertEqual(self.request("GET", report, user=5).status_code, 404)
+
+    def test_external_links_and_assignment_policy(self):
+        batch_id = self.create_batch()["id"]
+        self.request("POST", f"/training/batches/{batch_id}/learners", json={"student_id": 3})
+        path = "/course-integrations/1"
+        link = {"title": "External quiz", "kind": "quiz", "url": "https://example.org/quiz"}
+        self.assertEqual(self.request("POST", path, user=4, json=link).status_code, 403)
+        self.assertEqual(self.request("POST", path, user=5, json=link).status_code, 404)
+        self.assertEqual(self.request("POST", path, user=2, json={**link, "url": "http://example.org"}).status_code, 422)
+        saved = self.request("POST", path, user=2, json=link)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertEqual(len(self.request("GET", "/course-integrations/", user=3).json()), 1)
+        self.assertEqual(self.request("GET", "/course-integrations/", user=4).json(), [])
+        self.assertEqual(self.request("GET", "/course-integrations/", user=5).json(), [])
+        self.assertEqual(self.request("DELETE", f"{path}/{saved.json()['id']}", user=2).status_code, 204)
+        payload = {"course_id": 1, "title": "Workbook", "submission_mode": "file"}
+        created = self.request("POST", "/assignments/", user=2, json=payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        assignment_id = created.json()["id"]
+        submission = {"assignment_id": assignment_id, "file_url": "https://example.org/work"}
+        self.assertEqual(self.request("POST", "/assignments/submit", user=3, json=submission).status_code, 422)
+        edit = {"title": "Workbook", "max_marks": 100, "allow_late": False, "submission_mode": "link",
+                "due_date": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()}
+        self.assertEqual(self.request("PATCH", f"/assignments/{assignment_id}", user=2, json=edit).status_code, 200)
+        self.assertEqual(self.request("POST", "/assignments/submit", user=3, json=submission).status_code, 409)
 
     def test_trainer_schedule_is_batch_scoped(self):
         batch = self.create_batch()

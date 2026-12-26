@@ -191,6 +191,17 @@ export function ProgressInsightsPanel({ role, courses = [], initialData = null, 
         <div className="risk-stable"><small>Stable</small><strong>{summary.stable}</strong></div>
         <div><small>Insufficient data</small><strong>{summary.insufficient_data}</strong></div>
       </div>
+      {!!data.support_recommendations?.length && <section className="ai-support-recommendations">
+        <h3>Support recommendations</h3>
+        <p>Review these suggestions with course staff. A learner can be counted in more than one suggestion.</p>
+        <ul className="ai-resource-results">
+          {data.support_recommendations.map(item => <li key={item.title}>
+            <strong>{item.title}</strong>
+            <small>{item.affected_students} of {summary.total_students} learners shown · {item.evidence}</small>
+            <p>{item.review_step}</p>
+          </li>)}
+        </ul>
+      </section>}
       {!data.students.length ? <EmptyState>No student records are available in this scope.</EmptyState> : <div className="ai-progress-list">
         {data.students.map(student => <details key={student.student_id} className={`ai-progress-student risk-${student.risk_level}`} open={role === "student"}>
           <summary><div><strong>{student.student}</strong><span>{student.institutional_id || "Official ID not added"}{student.department ? ` · ${student.department}` : ""}</span></div><span className={`pill pill-risk-${student.risk_level}`}>{riskLabels[student.risk_level]}</span></summary>
@@ -281,6 +292,54 @@ export function FacultyContentDraftPanel({ courses, busy, onPreview }) {
   </section>;
 }
 
+function StudyResources({ courseId }) {
+  const [topic, setTopic] = useState("");
+  const [resources, setResources] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function search(event) {
+    event.preventDefault();
+    setBusy(true);
+    setResources(null);
+    setError("");
+    try {
+      const response = await apiFetch("/ai/study-resources", {
+        method: "POST",
+        body: JSON.stringify({ course_id: Number(courseId), topic: topic.trim() }),
+      });
+      setResources(response.resources);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="ai-study-resources" aria-labelledby="ai-study-resources-title">
+    <h3 id="ai-study-resources-title">Free study resources</h3>
+    <p>Find free materials from a curated list of publishers. Leave the topic blank to search by course name.</p>
+    <form className="ai-question-form" onSubmit={search}>
+      <label className="field-label">Topic (optional)
+        <input className="field" maxLength={120} value={topic}
+          onChange={event => setTopic(event.target.value)} placeholder="For example, SQL joins" />
+      </label>
+      <button className="btn btn-primary" disabled={busy}>{busy ? "Finding resources…" : "Find resources"}</button>
+    </form>
+    {error && <div className="error-banner" role="alert">{error}</div>}
+    <div aria-live="polite">
+      {resources?.length === 0 && <EmptyState>No matching resource in the catalogue. Try a shorter topic or a related term.</EmptyState>}
+      {!!resources?.length && <ul className="ai-resource-results">
+        {resources.map(resource => <li key={resource.url}>
+          <a href={resource.url} target="_blank" rel="noopener noreferrer">{resource.title} <span aria-label="opens in a new tab">↗</span></a>
+          <small>{resource.publisher} · Matches {resource.matched_terms.join(", ")}</small>
+          <p>{resource.summary}</p>
+        </li>)}
+      </ul>}
+    </div>
+  </section>;
+}
+
 export function CourseKnowledgePanel({ courses, role }) {
   const canManage = ["faculty", "admin"].includes(role);
   const [courseId, setCourseId] = useState("");
@@ -338,7 +397,7 @@ export function CourseKnowledgePanel({ courses, role }) {
 
   return <section className="panel ai-knowledge-panel">
     <div className="panel-title-row"><div><p className="section-eyebrow">Native AI Stage 3</p><h2>Course knowledge assistant</h2></div><span className="pill pill-info">Private · cited · no external model</span></div>
-    <p>Answers use only published course text. Every result shows the exact approved passage it came from, and the assistant refuses when evidence is insufficient.</p>
+    <p>Search published course text and read the cited excerpts to see what the sources say about your question.</p>
     {!courses.length ? <EmptyState>No course is available in your account scope.</EmptyState> : <>
       <label className="field-label ai-knowledge-course">Course<select className="field" value={courseId} onChange={event => { setCourseId(event.target.value); setAnswer(null); setError(""); }}><option value="">Select a course</option>{courses.map(course => <option value={course.id} key={course.id}>{course.code} · {course.name}</option>)}</select></label>
       {canManage && <form className="form-grid ai-source-form" onSubmit={addSource}>
@@ -351,8 +410,9 @@ export function CourseKnowledgePanel({ courses, role }) {
       <div className="ai-source-list"><div className="section-title-row"><h3>Available sources</h3><span className="pill pill-muted">{sources.length}</span></div>
         {!sources.length ? <EmptyState>{canManage ? "Add approved course text before asking questions." : "Faculty has not published an AI source for this course yet."}</EmptyState> : sources.map(source => <article key={source.id}><div><strong>{source.title}</strong><p>{source.source_type.replaceAll("_", " ")} · {source.character_count.toLocaleString()} characters</p></div><span className={`pill ${source.is_published ? "pill-ok" : "pill-muted"}`}>{source.is_published ? "Published" : "Faculty only"}</span>{canManage && (source.managed_by_lecture ? <span className="pill pill-info">Managed from lecture notes</span> : <div className="ai-source-actions"><button type="button" className="btn-text" disabled={busy} onClick={() => setPublication(source)}>{source.is_published ? "Unpublish" : "Publish"}</button><button type="button" className="btn-text danger-text" disabled={busy} onClick={() => archive(source)}>Remove</button></div>)}</article>)}
       </div>
-      <form className="ai-question-form" onSubmit={ask}><label className="field-label">Ask from approved course sources<textarea className="field" rows="3" minLength="3" maxLength="500" value={question} onChange={event => setQuestion(event.target.value)} placeholder="For example: How does round-robin load balancing work?" required /></label><button className="btn btn-primary" disabled={busy || !courseId}>{busy ? "Searching sources…" : "Find a cited answer"}</button></form>
-      {answer && <div className={`ai-grounded-answer ${answer.answered ? "answered" : "unanswered"}`} aria-live="polite"><div className="section-title-row"><h3>{answer.answered ? "Source-backed answer" : "Not enough evidence"}</h3><span className={`pill ${answer.answered ? "pill-ok" : "pill-warning"}`}>{answer.answered ? `${answer.citations.length} citation${answer.citations.length === 1 ? "" : "s"}` : "No guess made"}</span></div><p>{answer.answer}</p>{answer.citations.map((citation, index) => <blockquote key={`${citation.source_id}-${index}`}><p>{citation.excerpt}</p><cite>[{index + 1}] {citation.title} · {citation.source_type.replaceAll("_", " ")}</cite></blockquote>)}</div>}
+      <form className="ai-question-form" onSubmit={ask}><label className="field-label">Ask from approved course sources<textarea className="field" rows="3" minLength="3" maxLength="500" value={question} onChange={event => setQuestion(event.target.value)} placeholder="For example: How does round-robin load balancing work?" required /></label><button className="btn btn-primary" disabled={busy || !courseId}>{busy ? "Searching sources…" : "Find related passages"}</button></form>
+      {answer && <div className={`ai-grounded-answer ${answer.answered ? "answered" : "unanswered"}`} aria-live="polite"><div className="section-title-row"><h3>{answer.answered ? "Related course passages" : "Not enough evidence"}</h3><span className={`pill ${answer.answered ? "pill-info" : "pill-warning"}`}>{answer.answered ? `${answer.citations.length} citation${answer.citations.length === 1 ? "" : "s"}` : "Try rephrasing"}</span></div><p>{answer.answer}</p>{answer.citations.map((citation, index) => <blockquote key={`${citation.source_id}-${index}`}><p>{citation.excerpt}</p><cite>[{index + 1}] {citation.title} · {citation.source_type.replaceAll("_", " ")}</cite></blockquote>)}</div>}
+      {courseId && <StudyResources key={courseId} courseId={courseId} />}
     </>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {message && <div className="success-banner" role="status">{message}</div>}

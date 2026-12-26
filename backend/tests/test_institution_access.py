@@ -1,5 +1,6 @@
 """Disposable in-memory security fixtures. Never connect to application databases."""
 import unittest
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import patch
 from fastapi import FastAPI
@@ -12,6 +13,7 @@ from app.database import Base, get_db
 from app.core.security import create_access_token
 from app.models import User, UserRole, Course, Enrollment, Assignment, Submission, Quiz, Question, Attendance, ClassSession
 from app.models.institution import Institution, InstitutionStatus, Department
+from app.models.training import TrainingBatch, TrainingBatchEnrollment, TrainingLesson, TrainingModule
 from app.routers import auth, institutions, users, courses, assignments, quiz, materials, attendance
 from app.config import settings
 from app.integrations.erp_client import sync_attendance_to_erp
@@ -127,6 +129,28 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertIsNone(self.db.get(ClassSession,4).ended_at)
         self.assertIsNone(self.db.get(Submission,4).marks_obtained)
         self.assertEqual(self.db.query(Enrollment).count(),5)
+
+    def test_assignment_edit_and_feedback_preserve_existing_grades(self):
+        created = self.request("POST", "/assignments/", 2, json={
+            "course_id": 1, "title": "  Written exercise  ", "max_marks": 20,
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        assignment_id = created.json()["id"]
+        self.assertEqual(created.json()["title"], "Written exercise")
+        changes = {"title": "Updated exercise", "max_marks": 25, "description": "Show your work."}
+        self.assertEqual(self.request("PATCH", f"/assignments/{assignment_id}", 2, json=changes).status_code, 200)
+        submitted = self.request("POST", "/assignments/submit", 3, json={
+            "assignment_id": assignment_id, "file_url": "https://example.com/file",
+        })
+        self.assertEqual(submitted.status_code, 201, submitted.text)
+        grade = self.request("POST", f"/assignments/submissions/{submitted.json()['id']}/grade", 2, json={
+            "marks": 25, "feedback": "Clear explanation.",
+        })
+        self.assertEqual(grade.status_code, 200, grade.text)
+        received = self.request("GET", "/assignments/submissions/me", 3).json()
+        self.assertEqual(next(row["feedback"] for row in received if row["id"] == submitted.json()["id"]), "Clear explanation.")
+        changes["max_marks"] = 20
+        self.assertEqual(self.request("PATCH", f"/assignments/{assignment_id}", 2, json=changes).status_code, 409)
 
     def test_managed_assignment_upload_and_read_are_scoped(self):
         content = b"%PDF-1.7\nAssignment test"
@@ -245,10 +269,28 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertEqual(response.json()["institution"]["status"], "pending")
         self.assertEqual(response.json()["role"],"admin")
         self.assertEqual(self.request("GET", "/users/", ident).status_code, 403)
+        receipt = response.json()["application_receipt"]
+        status_path = "/institutions/application-status"
+        result = self.request("POST", status_path, None, json={"receipt": receipt})
+        self.assertEqual(result.json(), {"institution_name": "Test new institution", "status": "pending"})
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.get("/institutions/current", headers={"Authorization": f"Bearer {receipt}"}).status_code, 401)
+        self.assertEqual(self.request("POST", status_path, None, json={"receipt": create_access_token({"sub": str(ident)})}).status_code, 404)
+        self.assertEqual(self.request("POST", status_path, None, json={"receipt": "wrong"}).status_code, 404)
+        self.assertEqual(register_with_dns().json()["id"], ident)
+        self.assertEqual(self.db.query(Institution).count(), 3)
         # Platform review is covered separately. Activate this fixture so the
         # remaining test can exercise training-institution behavior.
         self.db.get(Institution,3).status = InstitutionStatus.active.value
         self.db.commit()
+        self.assertEqual(self.request("POST", status_path, None, json={"receipt": receipt}).json()["status"], "active")
+        setup_path = "/institutions/current/onboarding"
+        data = self.request("GET", setup_path, ident).json()
+        for key in ("department", "instructor", "student", "program", "batch", "enrollment", "lesson"):
+            self.assertFalse(data[key], key)
+        self.assertTrue(data["logo"])
+        self.assertNotIn("erp_enabled", data)
+        self.assertNotIn("hod", data)
         self.assertEqual(self.ids("/users/",ident),{ident})
         self.assertEqual(self.request("POST", "/institutions/departments", ident,
                                       json={"name": "Web Development"}).status_code, 201)
@@ -275,6 +317,33 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertNotIn("recording_drive_folder_id", created_batch.text)
         self.assertNotIn("Folder_1234567890", created_batch.text)
         self.assertIn(created_batch.json()["id"], self.ids("/courses/enrolled", created_learner.json()["id"]))
+        data = self.request("GET", setup_path, ident).json()
+        for key in ("department", "instructor", "student", "program"):
+            self.assertTrue(data[key], key)
+        self.assertFalse(data["enrollment"])  # Course enrollment cannot substitute for a batch membership.
+        batch = TrainingBatch(institution_id=3, code="TEST", name="Test training batch",
+                              course_id=created_batch.json()["id"], trainer_id=created_trainer.json()["id"],
+                              start_date=date(2026, 9, 1), end_date=date(2026, 12, 1))
+        self.db.add(batch)
+        self.db.flush()
+        module = TrainingModule(batch_id=batch.id, title="First module", position=1, published=True)
+        self.db.add_all([
+            module,
+            TrainingBatchEnrollment(batch_id=batch.id, student_id=3),  # Foreign tenant cannot count.
+            TrainingBatchEnrollment(batch_id=batch.id, student_id=created_learner.json()["id"], status="withdrawn"),
+        ])
+        self.db.commit()
+        data = self.request("GET", setup_path, ident).json()
+        self.assertTrue(data["batch"])
+        self.assertEqual(data["setup_batch_id"], batch.id)
+        self.assertFalse(data["enrollment"])
+        self.assertFalse(data["lesson"])
+        self.db.query(TrainingBatchEnrollment).filter_by(batch_id=batch.id, status="withdrawn").one().status = "active"
+        self.db.add(TrainingLesson(module_id=module.id, title="First lesson", position=1))
+        self.db.commit()
+        data = self.request("GET", setup_path, ident).json()
+        self.assertTrue(data["enrollment"])
+        self.assertTrue(data["lesson"])
         self.assertEqual(self.request("POST", "/auth/register-hod", ident,
                                       json={**trainer, "email": "hod@gamma.edu", "institutional_id": "HOD-001"}).status_code, 403)
         self.assertEqual(self.request("POST", "/users/students/promote", ident, json={
@@ -297,6 +366,27 @@ class InstitutionAccessTest(unittest.TestCase):
         self.assertEqual(self.request("PATCH","/institutions/current",ident,json={**update,"email":"office@beta.edu"}).status_code,422)
         invalid_logo={**update,"logo_url":"data:image/png;base64,bm90LWFuLWltYWdl"}
         self.assertEqual(self.request("PATCH","/institutions/current",ident,json=invalid_logo).status_code,422)
+
+    def test_university_onboarding_requires_an_institution_admin_and_scoped_records(self):
+        path = "/institutions/current/onboarding"
+        self.assertEqual(self.request("GET", path, None).status_code, 401)
+        for role_id in (2, 3, 4):
+            self.assertEqual(self.request("GET", path, role_id).status_code, 403)
+        result = self.request("GET", path, 1)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.headers["cache-control"], "private, no-store")
+        self.assertTrue(result.json()["course"])
+        self.assertTrue(result.json()["enrollment"])
+        self.assertNotIn("batch", result.json())
+        self.db.query(Enrollment).filter_by(course_id=4).delete()
+        self.db.add(Enrollment(course_id=4, student_id=3))
+        self.db.commit()
+        beta = self.request("GET", path, 10).json()
+        self.assertTrue(beta["course"])
+        self.assertFalse(beta["enrollment"])
+        self.db.get(Course, 4).faculty_id = 2
+        self.db.commit()
+        self.assertFalse(self.request("GET", path, 10).json()["course"])
 
     def test_dns_verification_upgrades_original_pending_application(self):
         from app.core.security import hash_password

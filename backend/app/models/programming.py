@@ -13,6 +13,7 @@ class ProgrammingAssessment(Base):
     description = Column(Text, nullable=True)
     allowed_languages = Column(JSON, nullable=False)
     starter_code = Column(Text, nullable=True)
+    due_date = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     test_cases = relationship("ProgrammingTestCase", back_populates="assessment")
 

@@ -1,0 +1,93 @@
+[
+  {
+    "title": "The Python Tutorial",
+    "publisher": "Python Software Foundation",
+    "url": "https://docs.python.org/3/tutorial/",
+    "summary": "Work through Python syntax, functions, classes, modules and exceptions.",
+    "topics": ["Python", "Python programming", "object-oriented programming", "classes", "exceptions"]
+  },
+  {
+    "title": "PostgreSQL Tutorial",
+    "publisher": "PostgreSQL Global Development Group",
+    "url": "https://www.postgresql.org/docs/current/tutorial.html",
+    "summary": "Practice SQL queries, joins, aggregates and transactions in PostgreSQL.",
+    "topics": ["PostgreSQL", "SQL", "database management", "DBMS", "joins", "transactions", "aggregates"]
+  },
+  {
+    "title": "Database Design",
+    "publisher": "BCcampus Open Education",
+    "url": "https://opentextbc.ca/dbdesign01/",
+    "summary": "Understand relational models, entity relationships and normalization.",
+    "topics": ["database design", "DBMS", "relational databases", "normalization", "entity relationship", "SQL"]
+  },
+  {
+    "title": "Learn Web Development",
+    "publisher": "MDN",
+    "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development",
+    "summary": "Follow lessons and exercises for HTML, CSS, JavaScript and web accessibility.",
+    "topics": ["web development", "frontend", "HTML", "CSS", "JavaScript", "accessibility"]
+  },
+  {
+    "title": "Open Data Structures",
+    "publisher": "Pat Morin",
+    "url": "https://opendatastructures.org/",
+    "summary": "Study lists, stacks, queues, hash tables, trees, graphs and sorting.",
+    "topics": ["data structures", "DSA", "algorithms", "hash tables", "trees", "graphs", "sorting", "stacks", "queues"]
+  },
+  {
+    "title": "Version Control with Git",
+    "publisher": "Software Carpentry",
+    "url": "https://swcarpentry.github.io/git-novice/",
+    "summary": "Practice Git commits, collaborative workflows and resolving merge conflicts.",
+    "topics": ["Git", "version control", "software engineering", "commits", "merge conflicts", "GitHub"]
+  },
+  {
+    "title": "Engineering Statistics Handbook",
+    "publisher": "NIST and SEMATECH",
+    "url": "https://www.itl.nist.gov/div898/handbook/",
+    "summary": "Review exploratory analysis, distributions, statistical tests and process monitoring.",
+    "topics": ["statistics", "probability distributions", "statistical tests", "regression", "exploratory data analysis"]
+  },
+  {
+    "title": "Linear Algebra",
+    "publisher": "MIT OpenCourseWare",
+    "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/",
+    "summary": "Use lectures and problem sets to study matrices, vector spaces and eigenvalues.",
+    "topics": ["linear algebra", "matrices", "vector spaces", "eigenvalues", "eigenvectors", "orthogonality"]
+  },
+  {
+    "title": "CS229 Machine Learning",
+    "publisher": "Stanford University",
+    "url": "https://cs229.stanford.edu/",
+    "summary": "Find lecture material for supervised learning, classification and probabilistic models.",
+    "topics": ["machine learning", "classification", "supervised learning", "logistic regression", "probabilistic models"]
+  },
+  {
+    "title": "Learn the Basics",
+    "publisher": "PyTorch",
+    "url": "https://pytorch.org/tutorials/beginner/basics/intro.html",
+    "summary": "Follow a practical neural-network workflow from tensors through training.",
+    "topics": ["PyTorch", "deep learning", "neural networks", "tensors", "backpropagation", "machine learning"]
+  },
+  {
+    "title": "Natural Language Processing with Python",
+    "publisher": "NLTK",
+    "url": "https://www.nltk.org/book/",
+    "summary": "Practice tokenization, tagging, text classification and information extraction.",
+    "topics": ["natural language processing", "NLP", "text classification", "tokenization", "tagging", "information extraction"]
+  },
+  {
+    "title": "Operating Systems: Three Easy Pieces",
+    "publisher": "University of Wisconsin–Madison",
+    "url": "https://pages.cs.wisc.edu/~remzi/OSTEP/",
+    "summary": "Explore processes, virtual memory, concurrency and file systems.",
+    "topics": ["operating systems", "virtual memory", "scheduling", "concurrency", "file systems", "processes"]
+  },
+  {
+    "title": "What Is Cloud Computing?",
+    "publisher": "Amazon Web Services",
+    "url": "https://aws.amazon.com/what-is/cloud-computing/",
+    "summary": "Review core cloud concepts and the distinctions between cloud service models.",
+    "topics": ["cloud computing", "AWS", "cloud service models", "virtual infrastructure", "IaaS", "PaaS", "SaaS"]
+  }
+]

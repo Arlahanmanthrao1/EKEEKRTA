@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -8,17 +9,23 @@ from zipfile import BadZipFile, ZipFile
 from app.database import get_db
 from app.models.assignment import Assignment, Submission, SubmissionFile
 from app.models.user import User, UserRole
-from app.schemas.assignment import AssignmentCreate, AssignmentOut, SubmissionCreate, SubmissionOut
+from app.schemas.assignment import AssignmentCreate, AssignmentDetails, AssignmentOut, SubmissionCreate, SubmissionGrade, SubmissionOut, as_utc
 from app.core.deps import get_current_user, require_roles
 
 from app.core.access import course_access, resource_access, tenant
 from app.models.course import Course, Enrollment
 import math
-from datetime import timezone
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 MAX_UPLOAD_BYTES = 3 * 1024 * 1024
 FILE_SIGNATURES = {".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff"}
+
+def check_submission(assignment: Assignment, mode: str) -> None:
+    if assignment.submission_mode not in ("either", mode):
+        message = "Upload a file for this assignment" if assignment.submission_mode == "file" else "Submit a hosted link for this assignment"
+        raise HTTPException(422, message)
+    if not assignment.allow_late and assignment.due_date and datetime.now(timezone.utc) > as_utc(assignment.due_date):
+        raise HTTPException(409, "Submissions closed at the assignment deadline")
 
 
 def validate_upload(name: str, content: bytes) -> str:
@@ -50,12 +57,35 @@ def create_assignment(
     _=Depends(require_roles(UserRole.faculty, UserRole.admin)),
 ):
     course_access(db, _, assignment_in.course_id, manage=True)
-    if assignment_in.due_date is not None:
-        # Normalize before SQLite discards offsets; legacy naive inputs mean UTC.
-        due = assignment_in.due_date
-        assignment_in.due_date = due.replace(tzinfo=timezone.utc) if due.tzinfo is None else due.astimezone(timezone.utc)
     assignment = Assignment(**assignment_in.model_dump())
     db.add(assignment)
+    db.commit()
+    db.refresh(assignment)
+    return assignment
+
+
+@router.patch("/{assignment_id}", response_model=AssignmentOut)
+def update_assignment(
+    assignment_id: int,
+    changes: AssignmentDetails,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.faculty, UserRole.admin)),
+):
+    assignment = resource_access(db, current_user, Assignment, assignment_id, manage=True)
+    db.refresh(assignment, with_for_update=True)
+    if changes.max_marks != assignment.max_marks and db.query(Submission.id).filter(
+        Submission.assignment_id == assignment_id, Submission.marks_obtained.is_not(None),
+    ).first():
+        raise HTTPException(409, "Maximum marks cannot change after a submission has been graded")
+    fields = changes.model_dump()
+    # Older assignment editors do not send the new submission settings.
+    for key in ("submission_mode", "allow_late", "resource_url"):
+        if key not in changes.model_fields_set:
+            fields.pop(key)
+    if changes.due_date is None and not fields.get("allow_late", assignment.allow_late):
+        raise HTTPException(422, "Set a deadline before closing late submissions")
+    for field, value in fields.items():
+        setattr(assignment, field, value)
     db.commit()
     db.refresh(assignment)
     return assignment
@@ -64,7 +94,7 @@ def create_assignment(
 @router.get("/course/{course_id}", response_model=list[AssignmentOut])
 def list_assignments(course_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
     course_access(db, _, course_id)
-    return db.query(Assignment).filter(Assignment.course_id == course_id).all()
+    return db.query(Assignment).filter(Assignment.course_id == course_id).order_by(Assignment.id.desc()).all()
 
 
 @router.get("/submissions/me", response_model=list[SubmissionOut])
@@ -89,7 +119,10 @@ def list_submissions_for_assignment(
     if _.role == UserRole.faculty:
         course_id = db.get(Assignment, assignment_id).course_id
         query = query.filter(Submission.student_id.in_(db.query(Enrollment.student_id).filter(Enrollment.course_id == course_id)))
-    return query.all()
+    return [
+        SubmissionOut.model_validate(row).model_copy(update={"student_name": row.student.name})
+        for row in query.order_by(Submission.id.desc()).all()
+    ]
 
 
 @router.post("/submit", response_model=SubmissionOut, status_code=201)
@@ -98,7 +131,8 @@ def submit_assignment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.student)),
 ):
-    resource_access(db, current_user, Assignment, submission_in.assignment_id)
+    assignment = resource_access(db, current_user, Assignment, submission_in.assignment_id)
+    check_submission(assignment, "link")
     submission = Submission(
         assignment_id=submission_in.assignment_id,
         student_id=current_user.id,
@@ -117,7 +151,8 @@ def upload_assignment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.student)),
 ):
-    resource_access(db, current_user, Assignment, assignment_id)
+    assignment = resource_access(db, current_user, Assignment, assignment_id)
+    check_submission(assignment, "file")
     try:
         content = file.file.read(MAX_UPLOAD_BYTES + 1)
     finally:
@@ -168,7 +203,8 @@ def download_submission_file(
 @router.post("/submissions/{submission_id}/grade", response_model=SubmissionOut)
 def grade_submission(
     submission_id: int,
-    marks: float,
+    marks: float | None = None,
+    grade: SubmissionGrade | None = None,
     db: Session = Depends(get_db),
     _=Depends(require_roles(UserRole.faculty, UserRole.admin)),
 ):
@@ -176,14 +212,18 @@ def grade_submission(
     if not submission:
         raise HTTPException(status_code=404, detail="Submission not found")
     assignment = resource_access(db, _, Assignment, submission.assignment_id, manage=True)
+    db.refresh(assignment, with_for_update=True)
     student = db.get(User, submission.student_id)
     if not student or student.institution_id != tenant(_):
         raise HTTPException(404, "Submission not found")
     if _.role == UserRole.faculty and not db.query(Enrollment).filter(Enrollment.course_id == assignment.course_id, Enrollment.student_id == student.id).first():
         raise HTTPException(403, "Student is no longer enrolled in your course")
-    if not math.isfinite(marks) or marks < 0 or marks > assignment.max_marks:
+    value = grade.marks if grade is not None else marks
+    if value is None or not math.isfinite(value) or value < 0 or value > assignment.max_marks:
         raise HTTPException(422, "Marks must be between zero and the assignment maximum")
-    submission.marks_obtained = marks
+    submission.marks_obtained = value
+    if grade is not None:
+        submission.feedback = (grade.feedback or "").strip() or None
     db.commit()
     db.refresh(submission)
     return submission

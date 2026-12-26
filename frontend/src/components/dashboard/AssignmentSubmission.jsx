@@ -1,12 +1,27 @@
 import { useState } from "react";
 import { apiFetch } from "../../api/client";
+import "../../styles/course-features.css";
 
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
+export function AssignmentDetails({ assignment }) {
+  return <div className="assignment-details">
+    <p className="footnote">{assignment.due_date ? `Due ${new Date(assignment.due_date).toLocaleString()}` : "No deadline"} · {assignment.max_marks} marks</p>
+    {assignment.description && <p className="assignment-instructions">{assignment.description}</p>}
+    {/^https:\/\//i.test(assignment.resource_url || "") && <a className="btn-text" href={assignment.resource_url} target="_blank" rel="noopener noreferrer">Open assignment brief ↗</a>}
+  </div>;
+}
+
 export function AssignmentSubmissionForm({ assignment, onSubmitted }) {
-  const [mode, setMode] = useState("file");
+  const policy = assignment.submission_mode || "either";
+  const [preferredMode, setMode] = useState("file");
+  const mode = policy === "either" ? preferredMode : policy;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  if (assignment.allow_late === false && assignment.due_date && new Date(assignment.due_date).getTime() < Date.now()) {
+    return <p className="footnote">Submissions closed at the deadline.</p>;
+  }
 
   const submit = async (event) => {
     event.preventDefault();
@@ -49,9 +64,9 @@ export function AssignmentSubmissionForm({ assignment, onSubmitted }) {
     </div>
     <div className="split-row">
       {mode === "file" && <small>PDF, DOCX, PNG, or JPEG · Up to 3 MiB</small>}
-      <button className="btn-text" type="button" disabled={busy} onClick={() => { setMode((current) => current === "file" ? "link" : "file"); setError(""); }}>
+      {policy === "either" && <button className="btn-text" type="button" disabled={busy} onClick={() => { setMode((current) => current === "file" ? "link" : "file"); setError(""); }}>
         {mode === "file" ? "Use a hosted link" : "Upload a file"}
-      </button>
+      </button>}
     </div>
     {error && <p className="error-banner" role="alert">{error}</p>}
   </form>;
@@ -92,5 +107,15 @@ export function AssignmentSubmissionFile({ submission }) {
       {busy ? "Downloading…" : `Download ${submission.file_name}`}
     </button>
     {error && <p className="error-banner" role="alert">{error}</p>}
+  </div>;
+}
+
+export function LearnerAssignmentSubmission({ submission, assignment }) {
+  const late = submission.submitted_at && assignment.due_date
+    && new Date(submission.submitted_at) > new Date(assignment.due_date);
+  return <div className="assignment-receipt">
+    <AssignmentSubmissionFile submission={submission} />
+    {submission.submitted_at && <small>Submitted {new Date(submission.submitted_at).toLocaleString()}{late ? " · After due date" : ""}</small>}
+    {submission.feedback && <p className="assignment-instructions"><strong>Feedback</strong><br />{submission.feedback}</p>}
   </div>;
 }

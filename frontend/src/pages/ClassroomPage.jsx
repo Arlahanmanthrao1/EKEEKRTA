@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Classroom from "../components/classroom/classroom";
 import { participantInitials } from "../components/classroom/ParticipantsPanel";
 import Icon from "../components/classroom/ClassroomIcon";
-import { usePageTitle } from "../branding/Brand";
+import { brand, usePageTitle } from "../branding/Brand";
 import "../styles/classroom.css";
 
 export default function ClassroomPage() {
@@ -15,14 +15,14 @@ export default function ClassroomPage() {
     if (location.key === "default") navigate(dashboard, { replace: true });
     else navigate(-1);
   }, [dashboard, location.key, navigate]);
-  usePageTitle(session?.courseName ? `${session.courseName} — Classroom` : "Classroom");
+  usePageTitle(session?.courseName ? `${session.courseName} — ${brand.meetName}` : brand.meetName);
 
   if (!session) {
     return (
       <div className="empty-classroom">
         <span className="classroom-state-icon"><Icon name="video" size={24} /></span>
         <h1>No active class session</h1>
-        <p>Return to your dashboard and join or start a live class.</p>
+        <p>To open {brand.meetName}, join or start a live class from your dashboard.</p>
         <button className="btn btn-primary" onClick={leaveClassroom}>Back to dashboard</button>
       </div>
     );
@@ -34,7 +34,7 @@ export default function ClassroomPage() {
         <div className="classroom-course">
           <span className="classroom-heading-icon"><Icon name="video" size={21} /></span>
           <div className="classroom-course-title">
-            <span>Live classroom</span>
+            <span>{brand.meetName}</span>
             <h1 title={session.courseName}>{session.courseName}</h1>
           </div>
         </div>

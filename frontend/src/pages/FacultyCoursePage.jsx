@@ -7,6 +7,7 @@ import CourseEnrollmentPanel from "../components/dashboard/CourseEnrollmentPanel
 import { CreateAssignmentForm, CreateQuizForm, GradingPanel } from "./FacultyDashboard";
 import { ScheduleForm, ScheduledClassList } from "./SchedulePage";
 import ProgrammingAssessmentForm from "../components/dashboard/ProgrammingAssessmentForm";
+import ProgrammingSubmissions from "../components/dashboard/ProgrammingSubmissions";
 import LectureNotesPanel from "../components/dashboard/LectureNotesPanel";
 import "../styles/dashboard.css";
 import "../styles/faculty-course.css";
@@ -65,6 +66,8 @@ export default function FacultyCoursePage() {
   const [notice, setNotice] = useState("");
   const [openTool, setOpenTool] = useState(null);
   const [grading, setGrading] = useState(null);
+  const [editingAssignment, setEditingAssignment] = useState(null);
+  const [reviewingProgramming, setReviewingProgramming] = useState(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const inFlight = useRef(false);
@@ -120,6 +123,22 @@ export default function FacultyCoursePage() {
   }
 
   const refresh = () => setReload(value => value + 1);
+  const saveAssignment = saved => {
+    setData(current => ({
+      ...current,
+      assignments: current.assignments.some(item => item.id === saved.id)
+        ? current.assignments.map(item => item.id === saved.id ? saved : item)
+        : [saved, ...current.assignments],
+    }));
+    setOpenTool(null);
+    setEditingAssignment(null);
+    setNotice(editingAssignment ? "Assignment updated." : "Assignment published.");
+  };
+  const saveProgramming = saved => {
+    setData(current => ({ ...current, programming: [saved, ...current.programming] }));
+    setOpenTool(null);
+    setNotice("Programming assignment published.");
+  };
   if (loading) return <DashboardShell user={user} title="Course workspace" roleLabel={staffLabel} onLogout={logout} activePage="courses"><p role="status">Loading course workspace…</p></DashboardShell>;
   if (error && !data.course) return <DashboardShell user={user} title="Course workspace" roleLabel={staffLabel} onLogout={logout} activePage="courses"><div className="error-banner" role="alert">{error}</div><Link className="btn btn-soft" to="/faculty/courses">← Back to your courses</Link></DashboardShell>;
   const { course, assignments, quizzes, programming, materials, plans, sessions } = data;
@@ -152,10 +171,21 @@ export default function FacultyCoursePage() {
 
       <LectureNotesPanel courseId={id} sessions={sessions} manager />
 
-      <section className="card panel-card course-workspace-section" id="assignments"><div className="section-title-row"><div><p className="section-eyebrow">Coursework</p><h2>Assignments and copies</h2></div><button className="btn btn-soft" aria-expanded={openTool === "assignment"} onClick={() => setOpenTool(openTool === "assignment" ? null : "assignment")}>Create assignment</button></div>
-        {openTool === "assignment" && <CreateAssignmentForm key={`assignment-${id}`} courses={[course]} fixedCourse={course} onCreated={() => { setOpenTool(null); refresh(); }} />}
+      <section className="card panel-card course-workspace-section" id="assignments"><div className="section-title-row"><h2>Assignments</h2><button className="btn btn-soft" aria-expanded={openTool === "assignment"} onClick={() => { setEditingAssignment(null); setOpenTool(openTool === "assignment" ? null : "assignment"); }}>Create assignment</button></div>
+        {openTool === "assignment" && <CreateAssignmentForm key={`assignment-${id}`} fixedCourse={course} onCreated={saveAssignment} onCancel={() => setOpenTool(null)} />}
         {!assignments.length && <EmptyState>No assignments created for this course.</EmptyState>}
-        <div className="workspace-record-list">{assignments.map(assignment => <article key={assignment.id}><div className="split-row"><div><h3>{assignment.title}</h3><p>{assignment.due_date ? `Due ${new Date(assignment.due_date).toLocaleString()}` : "No deadline"} · {assignment.max_marks} marks</p></div><button className="btn-text" onClick={() => setGrading(grading === assignment.id ? null : assignment.id)}>{grading === assignment.id ? "Hide copies" : "View copies & grade"}</button></div>{assignment.description && <p>{assignment.description}</p>}{grading === assignment.id && <GradingPanel assignment={assignment} onGraded={refresh} />}</article>)}</div>
+        <div className="workspace-record-list">{assignments.map(assignment => <article key={assignment.id}>
+          <div className="split-row">
+            <div><h3>{assignment.title}</h3><p>{assignment.due_date ? `Due ${new Date(assignment.due_date).toLocaleString()}` : "No deadline"} · {assignment.max_marks} marks</p></div>
+            <div className="form-row">
+              <button className="btn-text" aria-expanded={editingAssignment === assignment.id} onClick={() => { setOpenTool(null); setEditingAssignment(editingAssignment === assignment.id ? null : assignment.id); }}>Edit assignment</button>
+              <button className="btn-text" aria-expanded={grading === assignment.id} onClick={() => setGrading(grading === assignment.id ? null : assignment.id)}>{grading === assignment.id ? "Hide submissions" : "Review submissions"}</button>
+            </div>
+          </div>
+          {assignment.description && <p className="assignment-instructions">{assignment.description}</p>}
+          {editingAssignment === assignment.id && <CreateAssignmentForm fixedCourse={course} assignment={assignment} onCreated={saveAssignment} onCancel={() => setEditingAssignment(null)} />}
+          {grading === assignment.id && <GradingPanel assignment={assignment} />}
+        </article>)}</div>
       </section>
 
       <section className="card panel-card course-workspace-section" id="quizzes"><div className="section-title-row"><div><p className="section-eyebrow">Assessment</p><h2>Quizzes</h2></div><button className="btn btn-soft" aria-expanded={openTool === "quiz"} onClick={() => setOpenTool(openTool === "quiz" ? null : "quiz")}>Create quiz</button></div>
@@ -164,8 +194,13 @@ export default function FacultyCoursePage() {
       </section>
 
       <section className="card panel-card course-workspace-section" id="programming"><div className="section-title-row"><div><p className="section-eyebrow">Code assessment</p><h2>Programming assessments</h2></div><button className="btn btn-soft" aria-expanded={openTool === "programming"} onClick={() => setOpenTool(openTool === "programming" ? null : "programming")}>Create programming assessment</button></div>
-        {openTool === "programming" && <ProgrammingAssessmentForm course={course} onCreated={() => { setOpenTool(null); refresh(); }} />}
-        {!programming.length ? <EmptyState>No programming assessments created for this course.</EmptyState> : <div className="workspace-record-list">{programming.map(assessment => <article key={assessment.id}><h3>{assessment.title}</h3><p>{assessment.test_count} test case{assessment.test_count === 1 ? "" : "s"} · {assessment.allowed_languages.join(", ")}</p>{assessment.description && <p>{assessment.description}</p>}</article>)}</div>}
+        {openTool === "programming" && <ProgrammingAssessmentForm course={course} onCreated={saveProgramming} />}
+        {!programming.length ? <EmptyState>No programming assessments created for this course.</EmptyState> : <div className="workspace-record-list">{programming.map(assessment => <article key={assessment.id}>
+          <div className="split-row"><div><h3>{assessment.title}</h3><p>{assessment.test_count} test cases · {assessment.total_points} points · {assessment.allowed_languages.join(", ")}</p>{assessment.due_date && <p>Due {new Date(assessment.due_date).toLocaleString()}</p>}</div>
+            <button className="btn-text" aria-expanded={reviewingProgramming === assessment.id} onClick={() => setReviewingProgramming(reviewingProgramming === assessment.id ? null : assessment.id)}>{reviewingProgramming === assessment.id ? "Hide results" : "Review results"}</button></div>
+          {assessment.description && <p className="assignment-instructions">{assessment.description}</p>}
+          {reviewingProgramming === assessment.id && <ProgrammingSubmissions assessmentId={assessment.id} />}
+        </article>)}</div>}
       </section>
 
       <section className="card panel-card course-workspace-section" id="students"><p className="section-eyebrow">Course access</p><h2>Manage students</h2><CourseEnrollmentPanel course={course} /></section>

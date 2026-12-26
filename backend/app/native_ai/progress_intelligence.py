@@ -245,6 +245,30 @@ def _student_record(db: Session, student: User, courses: list[Course]) -> dict:
     }
 
 
+def _support_recommendations(records: list[dict]) -> list[dict]:
+    threshold = RISK_THRESHOLDS["attendance_target_percent"]
+    attendance = sum(item["metrics"]["attendance"]["held"] >= 2
+                     and item["metrics"]["attendance"]["percent"] < threshold for item in records)
+    overdue = sum(item["metrics"]["assignments"]["missing_due"] > 0 for item in records)
+    performance = sum(item["metrics"]["performance_evidence_count"] >= 2
+                      and item["metrics"]["performance_average_percent"] < RISK_THRESHOLDS["high_performance_percent"]
+                      for item in records)
+    observed = [
+        (attendance, "Coordinate an attendance check-in",
+         f"Attendance below {threshold}% across at least two recorded classes.",
+         "Review attendance with course staff and agree on which learners need a check-in."),
+        (overdue, "Plan catch-up support",
+         "At least one due assignment is missing.",
+         "Ask course staff to identify the oldest missing work and pick a manageable catch-up task."),
+        (performance, "Review difficult assessed topics",
+         f"Recorded average below {RISK_THRESHOLDS['high_performance_percent']}% across at least two assessments.",
+         "Review the affected assessments with course staff before scheduling a revision session."),
+    ]
+    observed.sort(key=lambda item: -item[0])
+    return [{"affected_students": count, "title": title, "evidence": evidence, "review_step": action}
+            for count, title, evidence, action in observed if count]
+
+
 def build_progress_insights(db: Session, user: User, course_id: int | None = None) -> dict:
     scoped_courses = courses_query(db, user).order_by(Course.code).all()
     selected_course = None
@@ -295,6 +319,7 @@ def build_progress_insights(db: Session, user: User, course_id: int | None = Non
         "summary": {"total_students": len(records), **counts},
         "thresholds": RISK_THRESHOLDS,
         "students": records,
+        "support_recommendations": _support_recommendations(records) if user.role != UserRole.student else [],
         "data_basis": "Current EKEEKRTA attendance, due assignments, graded assignments, quizzes, and programming assessments.",
         "notice": "This is a transparent support indicator, not an official grade, diagnosis, or automatic decision.",
         "external_model": False,

@@ -27,6 +27,7 @@ from app.models.assignment import Assignment, Submission, SubmissionFile
 from app.models.attendance import Attendance, ClassSession
 from app.models.course import Course, Enrollment
 from app.models.data_exchange import DataExchangeProfile
+from app.models.course_integration import CourseIntegration
 from app.models.erp import ERPIntegration, ERPSyncEvent
 from app.models.google_drive import GoogleDriveConnection, GoogleDriveOAuthState
 from app.models.google_identity import GoogleIdentity
@@ -49,6 +50,8 @@ def delete_institution_records(db: Session, institution: Institution) -> dict:
     institution_id = institution.id
     user_ids = [value for (value,) in db.query(User.id).filter(User.institution_id == institution_id).all()]
     course_ids = [value for (value,) in db.query(Course.id).filter(Course.institution_id == institution_id).all()]
+    if course_ids:
+        db.query(CourseIntegration).filter(CourseIntegration.course_id.in_(course_ids)).delete(synchronize_session=False)
     batch_ids = [value for (value,) in db.query(TrainingBatch.id).filter(
         TrainingBatch.institution_id == institution_id).all()]
     module_ids = [value for (value,) in db.query(TrainingModule.id).filter(

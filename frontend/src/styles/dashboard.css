@@ -572,6 +572,18 @@ textarea.field { min-height: 100px; resize: vertical; }
 .ai-source-list > article { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--border); }
 .ai-source-list > article p { margin: 4px 0 0; color: var(--ink-muted); font-size: 12px; text-transform: capitalize; }
 .ai-source-actions { display: flex; gap: 12px; }
+.ai-study-resources { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 20px; }
+.ai-study-resources h3 { margin: 0; }
+.ai-study-resources > p, .ai-resource-results small { color: var(--ink-muted); }
+.ai-resource-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; list-style: none; padding: 0; }
+.ai-resource-results li { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+.ai-resource-results a { font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.ai-resource-results small { display: block; margin-top: 5px; }
+.ai-resource-results p { margin: 6px 0 0; }
+.ai-support-recommendations { margin: 20px 0; }
+.ai-support-recommendations > p { color: var(--ink-muted); }
+.institution-setup-preview { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.institution-setup-preview p { margin: 0; }
 .danger-text { color: var(--coral, #b42318) !important; }
 .ai-question-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; margin-top: 22px; }
 .ai-question-form label { display: grid; gap: 8px; }

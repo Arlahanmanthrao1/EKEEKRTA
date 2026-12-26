@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ekeekrta.in/sitemap.xml

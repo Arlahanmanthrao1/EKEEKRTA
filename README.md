@@ -20,7 +20,7 @@ EKEEKRTA explores one institution-aware platform that connects these workflows w
 - **Course and batch workspaces** containing classes, attendance, assignments, quizzes, learning materials, progress, and roster management.
 - **Virtual classrooms** through server-issued Jitsi/JaaS meeting credentials; selecting a role in the browser never grants moderator access.
 - **ERP interoperability** using reviewed imports and a durable outbound synchronization ledger.
-- **Explainable native AI foundations** for role-aware commands, teaching drafts, cited course search, CGPA planning, progress insights, and reviewed lecture digests.
+- **Explainable native AI** for role-aware commands, teaching drafts, cited course search, free study-resource links, CGPA planning, support suggestions, and reviewed lecture digests. See the [public data benchmarks](docs/ai-public-data-benchmarks.md) for measured results.
 - **University data exchange** that maps EKEEKRTA records into reusable export templates for other institutional systems.
 - **Training delivery** with programs, dated batches, modules, ordered lessons, enrollment, progress, recordings, analytics, and certificate eligibility.
 

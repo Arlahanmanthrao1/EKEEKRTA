@@ -51,6 +51,8 @@
 .lecture-digest-list h3 { margin: 0; }
 .lecture-digest-list .section-title-row p { margin: 4px 0 0; color: var(--ink-muted); font-size: 12px; }
 .lecture-summary { margin: 14px 0; line-height: 1.58; }
+.lecture-captured-transcript { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.lecture-digest-list > article { scroll-margin-top: 100px; }
 .lecture-model-provenance { margin: 10px 0; color: var(--ink-muted); font-size: 12px; }
 .lecture-topics { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
 .lecture-note-list { display: grid; gap: 8px; }
@@ -64,6 +66,7 @@
 .lecture-review-controls fieldset > p { margin: 0 0 12px; color: var(--ink-muted); font-size: 13px; }
 .lecture-review-controls .check-row { display: flex; align-items: flex-start; gap: 9px; margin: 8px 0; line-height: 1.45; }
 .lecture-review-controls input { margin-top: 4px; accent-color: var(--blue); }
+.lecture-transcript-confirmation { margin-top: 14px; }
 .lecture-topic-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .lecture-review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .lecture-recording-intake { margin: 18px 0 25px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-subtle); }

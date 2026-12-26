@@ -25,13 +25,14 @@ from app.models.ai import (AIAction, AIAuditLog, AICGPAGoal, AIKnowledgeSource,
 from app.models.erp import ERPIntegration
 from app.models.institution import Department, Institution, InstitutionType
 from app.native_ai.intent_model import model
+from app.native_ai.technical_speech import TechnicalSpeech
 from app.native_ai.model_runtime import run_slide_ocr, run_speech_model, run_voice_command_model
 from app.native_ai.recording_ingest import ingest_jibri_recording
 from app.native_ai.recording_retention import purge_expired_recordings
 from app.native_ai.recording_worker import process_next_recording_job, upload_training_recording
 from app.integrations.google_drive import extract_drive_folder_id
 from app.config import settings
-from app.routers import ai, lectures
+from app.routers import ai, attendance, lectures
 
 
 class NativeAITest(unittest.TestCase):
@@ -67,7 +68,7 @@ class NativeAITest(unittest.TestCase):
         self.db.flush()
         self.db.add(Enrollment(course_id=1, student_id=3))
         self.db.commit()
-        app = FastAPI(); app.include_router(ai.router); app.include_router(lectures.router)
+        app = FastAPI(); app.include_router(ai.router); app.include_router(lectures.router); app.include_router(attendance.router)
         app.dependency_overrides[get_db] = lambda: self.db
         self.client = TestClient(app)
         self.addCleanup(self.engine.dispose); self.addCleanup(self.db.close); self.addCleanup(self.client.close)
@@ -83,6 +84,22 @@ class NativeAITest(unittest.TestCase):
         self.assertEqual(model.predict("schedule a class tomorrow at 10 am")[0], "schedule_class")
         self.assertEqual(model.predict("create assignment on arrays")[0], "draft_assignment")
         self.assertEqual(model.predict("import students from erp")[0], "import_erp_students")
+
+    def test_study_resources_match_topics_and_respect_enrollments(self):
+        self.assertEqual(self.client.post("/ai/study-resources", json={"course_id": 1}).status_code, 401)
+        response = self.request("POST", "/ai/study-resources", user=3, json={"course_id": 1})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["resources"][0]["title"], "What Is Cloud Computing?")
+        response = self.request("POST", "/ai/study-resources", user=3,
+                                json={"course_id": 1, "topic": "SQL joins"})
+        self.assertEqual(response.json()["resources"][0]["title"], "PostgreSQL Tutorial")
+        response = self.request("POST", "/ai/study-resources", user=3,
+                                json={"course_id": 1, "topic": "marine biology"})
+        self.assertEqual(response.json()["resources"], [])
+        self.assertEqual(self.request("POST", "/ai/study-resources", user=3,
+                                      json={"course_id": 2}).status_code, 403)
+        self.assertEqual(self.request("POST", "/ai/study-resources", user=3,
+                                      json={"course_id": 3}).status_code, 404)
 
     def test_ai_erp_command_previews_and_confirms_role_based_users(self):
         self.db.add(ERPIntegration(institution_id=1, base_url="https://erp.alpha.example",
@@ -342,9 +359,9 @@ class NativeAITest(unittest.TestCase):
             self.assertEqual(self.request("POST", f"{path}/start", json=permission).json()["saved_chunks"], 0)
             self.assertEqual(self.request("POST", f"{path}/start", user=4, json=permission).status_code, 409)
         chunks = {"chunks": [
-            {"message_id": "caption-1", "elapsed_ms": 2000, "text": "Load balancing routes requests to healthy servers."},
-            {"message_id": "caption-2", "elapsed_ms": 12000, "text": "Round robin assigns requests in a repeating order."},
-            {"message_id": "caption-3", "elapsed_ms": 22000, "text": "Health checks prevent requests going to failed servers."},
+            {"message_id": "caption-1", "elapsed_ms": 2000, "text": "load balancing routes requests to healthy servers"},
+            {"message_id": "caption-2", "elapsed_ms": 6000, "text": "round robin assigns requests in a repeating order"},
+            {"message_id": "caption-3", "elapsed_ms": 10000, "text": "health checks prevent requests going to failed servers"},
         ]}
         self.assertEqual(self.request("POST", path, user=4, json=chunks).status_code, 409)
         for _ in range(2):
@@ -362,11 +379,177 @@ class NativeAITest(unittest.TestCase):
         draft = prepared.json()
         self.assertEqual(draft["transcript_source"], "jitsi_live_captions")
         self.assertEqual(draft["status"], "draft")
+        self.assertEqual(draft["summary"]["statement_count"], 3)
         self.assertEqual(draft["summary"]["notes"][0]["timestamp"], "00:02")
         self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
         self.assertEqual(self.db.query(AIKnowledgeSource).count(), 0)
         self.assertIsNone(self.db.get(AILectureCaptionCapture, 49))
         self.assertEqual(self.request("POST", f"{path}/prepare").json()["id"], draft["id"])
+        review_path = f"/ai/lectures/{draft['id']}/review"
+        selection = {"included_statement_numbers": [draft["summary"]["notes"][0]["statement_number"]]}
+        self.assertEqual(self.request("PATCH", review_path, json=selection).status_code, 422)
+        checked = self.request("PATCH", review_path, json={**selection, "transcript_checked": True})
+        self.assertEqual(checked.status_code, 200, checked.text)
+        self.assertEqual(checked.json()["status"], "reviewed")
+
+    def test_short_live_captions_save_a_private_transcript_for_correction(self):
+        self.db.add(ClassSession(id=50, course_id=1, jitsi_room_id="short-caption-class"))
+        self.db.commit()
+        path = "/ai/lectures/sessions/50/live-captions"
+        with patch("app.routers.lectures.live_transcription_configured", return_value=True):
+            self.assertEqual(self.request("POST", f"{path}/start", json={"permissions_confirmed": True}).status_code, 200)
+        chunks = {"chunks": [
+            {"message_id": f"short-{index}", "elapsed_ms": index * 20000, "text": "yes"}
+            for index in range(1, 6)
+        ]}
+        self.assertEqual(self.request("POST", path, json=chunks).json(), {"saved_chunks": 5})
+        self.db.get(ClassSession, 50).ended_at = datetime.now(timezone.utc)
+        self.db.commit()
+        result = self.request("POST", f"{path}/prepare")
+        self.assertEqual(result.status_code, 200)
+        draft = result.json()
+        self.assertEqual(draft["status"], "draft")
+        self.assertEqual(draft["summary"]["method"], "transcript_only")
+        self.assertEqual(draft["summary"]["notes"], [])
+        self.assertEqual(draft["transcript"].count("Speaker: yes"), 5)
+        self.assertEqual(self.request("POST", f"{path}/prepare").json()["id"], draft["id"])
+        self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
+        self.assertEqual(self.request("PATCH", f"/ai/lectures/{draft['id']}/publication",
+                                      json={"publish": True}).status_code, 409)
+        corrected = self.request("POST", "/ai/lectures/sessions/50/transcript", json={
+            "transcript": (
+                "A database index makes lookups faster. "
+                "Each entry points to matching table rows. "
+                "Extra indexes increase the cost of writes."
+            ),
+            "permissions_confirmed": True,
+        })
+        self.assertEqual(corrected.status_code, 201)
+        self.assertEqual(corrected.json()["id"], draft["id"])
+        self.assertEqual(corrected.json()["transcript_source"], "faculty_corrected_jitsi")
+        self.assertTrue(corrected.json()["summary"]["notes"])
+
+    def test_ending_class_saves_notes_without_a_second_browser_request(self):
+        self.db.add(ClassSession(id=51, course_id=1, jitsi_room_id="server-notes"))
+        self.db.add(AILectureCaptionCapture(
+            session_id=51, institution_id=1, started_by=1,
+            chunks=[
+                {"message_id": "one", "elapsed_ms": 3000, "text": "Indexes let databases locate records without a table scan."},
+                {"message_id": "two", "elapsed_ms": 6000, "text": "Each entry connects indexed values to matching rows."},
+                {"message_id": "three", "elapsed_ms": 9000, "text": "The query planner compares the cost of different access paths."},
+            ],
+        ))
+        self.db.commit()
+        end_path = "/attendance/sessions/51/end"
+        for _ in range(2):
+            response = self.request("PATCH", end_path)
+            self.assertEqual(response.status_code, 200, response.text)
+        saved = self.request("GET", "/ai/lectures/course/1").json()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["session_id"], 51)
+        self.assertEqual(saved[0]["status"], "draft")
+        self.assertTrue(saved[0]["summary"]["notes"])
+        self.assertEqual(self.request("GET", "/ai/lectures/course/1", user=3).json(), [])
+
+    def test_unpunctuated_live_caption_blocks_preserve_words_and_timestamps(self):
+        spoken = (
+            "a database index helps the database find the right rows more quickly "
+            "and an index stores selected values together with references to the matching records "
+            "the database can use an index to search by a name without checking every row "
+            "for example a library can use an index to find books by author"
+        )
+        transcript = lectures._caption_transcript([{"elapsed_ms": 32_000, "text": spoken}])
+        excerpts = transcript.splitlines()
+        prefix = "[00:32] Speaker: "
+        self.assertEqual(len(excerpts), 3)
+        self.assertTrue(all(line.startswith(prefix) for line in excerpts))
+        self.assertEqual(" ".join(line.removeprefix(prefix) for line in excerpts), spoken)
+        self.assertEqual(lectures.build_digest(transcript)["statement_count"], 3)
+
+    def test_adjacent_caption_fragments_stay_with_their_speaker(self):
+        transcript = lectures._caption_transcript([
+            {"elapsed_ms": 1000, "text": "a primary key", "speaker_id": "instructor"},
+            {"elapsed_ms": 2000, "text": "can it be null", "speaker_id": "learner"},
+            {"elapsed_ms": 3000, "text": "if it is composite", "speaker_id": "learner"},
+            {"elapsed_ms": 4000, "text": "it cannot be null", "speaker_id": "instructor"},
+        ])
+        self.assertEqual(transcript.splitlines(), [
+            "[00:01] Speaker: a primary key",
+            "[00:02] Speaker: can it be null if it is composite",
+            "[00:04] Speaker: it cannot be null",
+        ])
+
+    def test_live_vocabulary_uses_only_approved_course_text_and_keeps_original_private(self):
+        self.db.add(ClassSession(id=56, course_id=1, jitsi_room_id="vocabulary-class",
+                                 ended_at=datetime.now(timezone.utc)))
+        self.db.add_all([
+            AIKnowledgeSource(institution_id=1, course_id=1, created_by=1, title="Class vocabulary",
+                              source_type="syllabus", content="Acetic acid is used to fix proteins.", is_published=True),
+            AIKnowledgeSource(institution_id=1, course_id=1, created_by=1, title="Unpublished vocabulary",
+                              source_type="syllabus", content="A Blasius profile models a boundary layer.", is_published=False),
+            AIKnowledgeSource(institution_id=1, course_id=2, created_by=2, title="Another course",
+                              source_type="reference", content="The phase spectrum is part of a signal.", is_published=True),
+        ])
+        self.db.flush()
+        self.db.add(AILectureCaptionCapture(session_id=56, institution_id=1, started_by=1, chunks=[
+            {"elapsed_ms": 1000, "text": "ascetic acid can fix proteins before the sample is rinsed"},
+            {"elapsed_ms": 9000, "text": "the glasses profile and the face spectrum are unrelated examples"},
+            {"elapsed_ms": 15000, "text": "the discussion compares evidence from several different experiments"},
+        ]))
+        self.db.commit()
+        prepared = self.request("POST", "/ai/lectures/sessions/56/live-captions/prepare")
+        self.assertEqual(prepared.status_code, 200, prepared.text)
+        draft = prepared.json()
+        self.assertIn("acetic acid", draft["transcript"])
+        self.assertIn("glasses profile", draft["transcript"])
+        self.assertIn("face spectrum", draft["transcript"])
+        self.assertIn("ascetic acid", draft["summary"]["raw_caption_transcript"])
+        self.assertEqual(draft["summary"]["vocabulary_adjustments"], [{"recognized": "ascetic acid", "term": "acetic acid"}])
+        self.assertTrue(any("acetic acid" in note["text"] for note in draft["summary"]["notes"]))
+        path = f"/ai/lectures/{draft['id']}"
+        review = self.request("PATCH", f"{path}/review", json={
+            "transcript_checked": True,
+            "included_statement_numbers": [note["statement_number"] for note in draft["summary"]["notes"]],
+        })
+        self.assertEqual(review.status_code, 200, review.text)
+        self.assertEqual(self.request("PATCH", f"{path}/publication", json={"publish": True}).status_code, 200)
+        learner = self.request("GET", "/ai/lectures/course/1", user=3).json()[0]
+        self.assertIsNone(learner["transcript"])
+        self.assertNotIn("raw_caption_transcript", learner["summary"])
+        self.assertNotIn("vocabulary_adjustments", learner["summary"])
+
+    def test_live_phonetics_resolves_an_unlisted_term_without_a_syllabus(self):
+        vocabulary = TechnicalSpeech({
+            "pronunciations": {
+                "coulomb": ["K", "UW", "L", "AA", "M"], "column": ["K", "AA", "L", "AH", "M"],
+                "barrier": ["B", "AE", "R", "IY", "ER"], "credit": ["K", "R", "EH", "D", "AH", "T"],
+            },
+            "terms": [["coulomb barrier", 1]],
+        })
+        text = "The column barrier limits nuclear fusion."
+        adjusted, changes = vocabulary.adapt(text, 1)
+        self.assertEqual(adjusted, "The coulomb barrier limits nuclear fusion.")
+        self.assertEqual(changes, [{"recognized": "column barrier", "term": "coulomb barrier"}])
+        self.assertEqual(vocabulary.adapt("A credit barrier affects funding.", 1), ("A credit barrier affects funding.", []))
+
+        self.db.add(ClassSession(id=57, course_id=1, jitsi_room_id="phonetic-class",
+                                 ended_at=datetime.now(timezone.utc)))
+        self.db.flush()
+        self.db.add(AILectureCaptionCapture(session_id=57, institution_id=1, started_by=1, chunks=[
+            {"elapsed_ms": 3000, "text": text},
+            {"elapsed_ms": 8000, "text": "Particle energy affects whether charged nuclei can approach."},
+            {"elapsed_ms": 16000, "text": "This lesson examines how quantum tunneling makes fusion possible."},
+        ]))
+        self.db.commit()
+        with patch.object(settings, "native_technical_pronunciations_path", "pilot.json"), patch(
+            "app.routers.lectures.load_technical_speech", return_value=vocabulary
+        ):
+            prepared = self.request("POST", "/ai/lectures/sessions/57/live-captions/prepare")
+        self.assertEqual(prepared.status_code, 200, prepared.text)
+        draft = prepared.json()
+        self.assertIn("coulomb barrier", draft["transcript"])
+        self.assertIn(text, draft["summary"]["raw_caption_transcript"])
+        self.assertTrue(any("coulomb barrier" in note["text"] for note in draft["summary"]["notes"]))
 
     def test_private_local_recording_intake_is_scoped_and_never_claims_transcription(self):
         self.db.add_all([ClassSession(id=44, course_id=1, jitsi_room_id="recording-ended",
@@ -718,6 +901,7 @@ class NativeAITest(unittest.TestCase):
         self.assertEqual(payload["students"][0]["metrics"]["assignments"]["missing_due"], 2)
         self.assertTrue(any("Attendance is 0.0%" in item for item in payload["students"][0]["risk_reasons"]))
         self.assertFalse(payload["external_model"])
+        self.assertEqual(payload["support_recommendations"], [])
         self.assertIn("not an official grade", payload["notice"])
         self.assertEqual(self.db.query(Submission).count(), 1, "Reading insights must not change academic records")
 
@@ -725,6 +909,11 @@ class NativeAITest(unittest.TestCase):
         self.assertEqual(faculty.status_code, 200, faculty.text)
         self.assertEqual(faculty.json()["scope"]["course"]["code"], "CS401")
         self.assertEqual([item["student_id"] for item in faculty.json()["students"]], [3])
+        recommendations = faculty.json()["support_recommendations"]
+        self.assertEqual({item["title"] for item in recommendations}, {
+            "Coordinate an attendance check-in", "Plan catch-up support", "Review difficult assessed topics",
+        })
+        self.assertTrue(all(item["affected_students"] == 1 for item in recommendations))
         self.assertEqual(self.request("GET", "/ai/progress-insights?course_id=2", user=1).status_code, 403)
         self.assertEqual(self.request("GET", "/ai/progress-insights?course_id=1", user=6).status_code, 404)
         self.assertGreaterEqual(self.db.query(AIAuditLog).filter_by(event_type="progress_insights_viewed").count(), 2)

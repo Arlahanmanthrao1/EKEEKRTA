@@ -8,6 +8,7 @@ import AccountEditor from "../components/dashboard/AccountEditor";
 import InstitutionProfile from "../components/dashboard/InstitutionProfile";
 import AccountRegistrationForm from "../components/dashboard/AccountRegistrationForm";
 import ERPIntegration from "../components/dashboard/ERPIntegration";
+import { TrainingAttendance } from "../components/dashboard/TrainingAttendance";
 import "../styles/dashboard.css";
 
 export default function AdminDashboard() {
@@ -95,10 +96,11 @@ export default function AdminDashboard() {
 
   return (
     <DashboardShell user={user} title={user.institution?.name || "Administration"} roleLabel="Administrator" onLogout={logout} searchValue={search} onSearch={setSearch} searchPlaceholder={`Search users, courses, ${departmentLabel.toLowerCase()}…`}>
-      {page === "dashboard" && (<section className="page-hero" id="dashboard"><div><h1>Welcome, Administrator <span className="wave">👋</span></h1><p>Manage accounts and courses within your institution.</p></div><div className="hero-actions"><Link className="btn btn-primary" to="/admin/materials"><Icon name="upload" /> Upload material</Link></div></section>)}
+      {page === "dashboard" && (<section className="page-hero" id="dashboard"><div><h1>Welcome, Administrator <span className="wave">👋</span></h1><p>Manage accounts and courses within your institution.</p></div><div className="hero-actions"><Link className="btn btn-primary" to="/admin/onboarding"><Icon name="check" /> Open setup guide</Link><Link className="btn btn-soft" to="/admin/materials"><Icon name="upload" /> Upload material</Link></div></section>)}
       {error && <p className="error-banner">{error}</p>}
       {success && <p className="success-banner">{success}</p>}
       {page === "register-student" && (<AccountRegistrationForm institutionType={user.institution?.institution_type} departments={departmentRecords} onCreated={(account) => setUsers((current) => [account, ...current])} />)}
+      {page === "dashboard" && isTraining && <TrainingAttendance />}
       {page === "register-faculty" && (<AccountRegistrationForm institutionType={user.institution?.institution_type} accountType="faculty" departments={departmentRecords} onCreated={(account) => setUsers((current) => [account, ...current])} />)}
       {page === "register-hod" && !isTraining && <AccountRegistrationForm accountType="hod" departments={departmentRecords} onCreated={(account) => setUsers((current) => [account, ...current])} />}
       {page === "institution" && <InstitutionProfile />}

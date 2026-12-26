@@ -14,6 +14,7 @@ class LectureCaptionChunk(BaseModel):
     message_id: str = Field(min_length=1, max_length=180)
     elapsed_ms: int = Field(ge=0, le=86_400_000)
     text: str = Field(min_length=1, max_length=2000)
+    speaker_id: str | None = Field(default=None, min_length=1, max_length=180)
 
 
 class LectureCaptionBatch(BaseModel):
@@ -24,7 +25,7 @@ class LectureCaptionBatch(BaseModel):
 class LectureTranscriptIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    transcript: str = Field(min_length=180, max_length=100000)
+    transcript: str = Field(min_length=90, max_length=100000)
     # Automatic server ingestion is deliberately not exposed to browser callers.
     transcript_source: Literal["faculty_text"] = "faculty_text"
     permissions_confirmed: bool
@@ -63,6 +64,7 @@ class LectureReviewIn(BaseModel):
 
     included_statement_numbers: list[int] = Field(min_length=1, max_length=6)
     included_topics: list[str] = Field(default_factory=list, max_length=8)
+    transcript_checked: bool = False
 
 
 class LectureRecordingOut(BaseModel):

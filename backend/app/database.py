@@ -62,7 +62,10 @@ def ensure_schema_compatibility():
             "erp_password_initialized": "BOOLEAN NOT NULL DEFAULT FALSE",
             "session_version": "INTEGER NOT NULL DEFAULT 0",
         },
-        "submissions": {"file_name": "VARCHAR(255)", "file_size": "INTEGER"},
+        "assignments": {"submission_mode": "VARCHAR(12) NOT NULL DEFAULT 'either'",
+                        "allow_late": "BOOLEAN NOT NULL DEFAULT TRUE", "resource_url": "VARCHAR(2048)"},
+        "submissions": {"file_name": "VARCHAR(255)", "file_size": "INTEGER", "feedback": "TEXT"},
+        "programming_assessments": {"due_date": "TIMESTAMP"},
         "courses": {
             "course_type": "VARCHAR NOT NULL DEFAULT 'academic'", "program": "VARCHAR", "batch": "VARCHAR",
             "recording_drive_folder_id": "VARCHAR(180)",

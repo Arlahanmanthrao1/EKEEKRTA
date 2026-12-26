@@ -78,7 +78,7 @@ export default function Login({ platform = false }) {
           }} />}
           </>}
           <p className="auth-switch">{platform ? <Link to="/login">← Return to institution sign in</Link> : "Students and staff: contact your institution administrator for an account."}</p>
-          {!platform && !host && <><div className="institution-invite"><strong>Bring your institution here.</strong><Link to="/register-institution">Register your institution <span aria-hidden="true">↗</span></Link></div><p className="platform-login-link"><Link to="/platform-login">Ekeekrta team sign in</Link></p></>}
+          {!platform && !host && <><div className="institution-invite"><strong>Bring your institution here.</strong><Link to="/register-institution">Register your institution <span aria-hidden="true">↗</span></Link></div><p className="platform-login-link"><Link to="/register-institution?view=status">Check institution application</Link></p><p className="platform-login-link"><Link to="/platform-login">Ekeekrta team sign in</Link></p><p className="platform-login-link"><Link to="/">Ekeekrta LMS home</Link></p></>}
         </div>
       </section>
     </main>

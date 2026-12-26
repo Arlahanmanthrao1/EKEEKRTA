@@ -4,6 +4,8 @@ EKEEKRTA does not call an external inference API. Every learned feature must use
 institution-approved data, immutable local model versions, held-out evaluation,
 role-scoped access, an audit event and a human override. A feature remains
 labelled **experimental** until it passes its acceptance gate with real data.
+See the [public data benchmarks](ai-public-data-benchmarks.md) for the current
+results and the distinction between dashboard features and offline models.
 
 ## Delivery order
 
@@ -21,18 +23,18 @@ labelled **experimental** until it passes its acceptance gate with real data.
    speech and intent separately before configuring the executable.
    The required recording format, manifest and acceptance gate are defined in
    [`voice-dataset-spec.md`](voice-dataset-spec.md).
-3. **Resource recommendation.** Create an approved catalogue of free/licensed
-   resources with URL, publisher, license, course outcome, language and review
-   date. Retrieval may rank only allow-listed sources; it must check link health
-   and display why each item was recommended.
+3. **Resource recommendation.** The AI Assistant ranks a curated catalogue of
+   free public links by course or topic and displays the matching terms.
+   Future work covers more subjects, faculty curation and scheduled link checks.
 4. **Predictive student-support model.** Use time-correct attendance and
    assessment features without protected attributes. Split by student and term,
    compare against the transparent rules baseline, calibrate probabilities, test
    subgroup false-alert rates and prevent the score from making automatic
    disciplinary or grading decisions.
-5. **Institutional recommendations.** Aggregate only authorized metrics, attach
-   evidence and uncertainty, and generate reviewable proposals. The system must
-   not change accounts, curriculum, grades or policy without an authorized human.
+5. **Institutional recommendations.** The progress panel lists staff-reviewed
+   support suggestions backed by attendance and assessments in the viewer's
+   access scope. Broader recommendations need evidence beyond the current
+   academic records and an explicit review workflow.
 6. **EKEEKRTA generative language model.** Begin only after governance and
    datasets above are stable. Train a small domain model in stages: tokenizer and
    corpus validation, continued pre-training, instruction tuning, safety tuning,

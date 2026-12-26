@@ -24,6 +24,7 @@ from app.integrations.video import meeting_connection
 
 from app.core.access import course_access, courses_query, student_access, tenant
 from app.core.session_lock import lock_course_sessions
+from app.routers.lectures import prepare_saved_caption_notes
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 
@@ -203,11 +204,17 @@ def end_session(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(UserRole.faculty, UserRole.admin)),
+    defer_lecture_notes: bool = False,
 ):
     """End a class durably and close every still-open attendance interval."""
     session = _get_session_or_404(session_id, db)
     _require_course_manager(session, current_user, db)
+    lock_course_sessions(db, session.course_id)
+    db.refresh(session)
     if session.ended_at is not None:
+        if not defer_lecture_notes:
+            prepare_saved_caption_notes(db, session, current_user, automatic=True)
+        db.commit()
         return session
 
     ended_at = datetime.now(timezone.utc)
@@ -235,6 +242,8 @@ def end_session(
             record.last_joined_at = None
         record.present = (record.duration_minutes or 0) >= settings.minimum_attendance_minutes
 
+    if not defer_lecture_notes:
+        prepare_saved_caption_notes(db, session, current_user, automatic=True)
     db.commit()
     db.refresh(session)
 

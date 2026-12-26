@@ -1,17 +1,21 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from jose import JWTError
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from app.database import get_db
-from app.models.institution import Institution, InstitutionStatus, Department
+from app.models.course import Course, Enrollment
+from app.models.erp import ERPIntegration
+from app.models.institution import Institution, InstitutionStatus, InstitutionType, Department
+from app.models.training import TrainingBatch, TrainingBatchEnrollment, TrainingLesson, TrainingModule
 from app.models.user import User, UserRole
 from app.schemas.institution import (InstitutionGradingUpdate, InstitutionProfile, InstitutionRegistrationProfile, InstitutionOut,
                                      InstitutionThemeUpdate, DepartmentCreate, DepartmentOut)
 from app.schemas.user import UserCreate, UserOut
-from app.core.security import hash_password, verify_password
+from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.core.deps import get_current_user, require_roles
 from app.core.access import tenant
 from app.config import settings
@@ -20,6 +24,8 @@ from app.core.institution_ownership import create_ownership_challenge, registrat
 from app.core.institution_features import FEATURES_BY_TYPE, MAX_FEATURE_REQUESTS, feature_options
 
 router = APIRouter(prefix="/institutions", tags=["institutions"])
+APPLICATION_PURPOSE = "institution_application_status"
+APPLICATION_RECEIPT_LIFETIME = timedelta(days=30)
 
 
 class InstitutionRegistration(BaseModel):
@@ -45,6 +51,38 @@ class OwnershipChallengeRequest(BaseModel):
     administrator_email: EmailStr
 
 
+class InstitutionRegistrationOut(UserOut):
+    application_receipt: str
+
+
+class ApplicationStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    receipt: str = Field(min_length=1, max_length=2048)
+
+
+class ApplicationStatus(BaseModel):
+    institution_name: str
+    status: InstitutionStatus
+
+
+def registration_result(user: User) -> InstitutionRegistrationOut:
+    receipt = create_access_token({
+        "purpose": APPLICATION_PURPOSE,
+        "institution_id": user.institution_id,
+        "applicant_id": user.id,
+        "domain": user.institution.email_domain,
+        "verified_at": verification_timestamp(user.institution),
+    }, expires_delta=APPLICATION_RECEIPT_LIFETIME)
+    return InstitutionRegistrationOut(**UserOut.model_validate(user).model_dump(), application_receipt=receipt)
+
+
+def verification_timestamp(institution: Institution) -> str:
+    value = institution.ownership_verified_at
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
 @router.get("/registration-features")
 def registration_features():
     return {kind.value: feature_options(kind) for kind in FEATURES_BY_TYPE}
@@ -58,11 +96,13 @@ def registration_challenge(payload: OwnershipChallengeRequest, request: Request,
     return create_ownership_challenge(payload.institution_email.lower(), payload.administrator_email.lower())
 
 
-@router.post("/register", response_model=UserOut, status_code=201)
-def register_institution(payload: InstitutionRegistration, request: Request, db: Session = Depends(get_db)):
+@router.post("/register", response_model=InstitutionRegistrationOut, status_code=201)
+def register_institution(payload: InstitutionRegistration, request: Request, response: Response,
+                         db: Session = Depends(get_db)):
     """Create a pending institution only after the applicant proves DNS control."""
     if request_login_host(request):
         raise HTTPException(403, "Register new institutions from the main EKEEKRTA site")
+    response.headers["Cache-Control"] = "no-store"
     profile, admin = payload.institution, payload.administrator
     requested_features = payload.validate_requested_features()
     institution_email = str(profile.email).lower()
@@ -77,22 +117,23 @@ def register_institution(payload: InstitutionRegistration, request: Request, db:
     verified_at = datetime.now(timezone.utc)
     existing = db.query(Institution).filter(Institution.email_domain == domain).with_for_update().first()
     if existing:
-        # Let the original applicant verify a pending pre-upgrade claim without
-        # replacing its profile, administrator, password, or academic records.
-        if existing.status == InstitutionStatus.pending.value and existing.ownership_verified_at is None:
+        if existing.status == InstitutionStatus.pending.value:
             applicant = db.query(User).filter(
                 User.institution_id == existing.id, User.role == UserRole.admin, User.email == admin.email,
             ).first()
             if (applicant and (existing.email or "").lower() == institution_email
                     and verify_password(admin.password, applicant.hashed_password)):
-                if requested_features is not None:
-                    if existing.institution_type != profile.institution_type.value:
-                        raise HTTPException(422, "Select the institution type used in your original application")
-                    existing.requested_features = requested_features
-                existing.ownership_verified_at = verified_at
-                db.commit()
-                db.refresh(applicant)
-                return applicant
+                # A verified pending submission can be retried after a lost response.
+                # Only a pre-verification application can have its selections updated.
+                if existing.ownership_verified_at is None:
+                    if requested_features is not None:
+                        if existing.institution_type != profile.institution_type.value:
+                            raise HTTPException(422, "Select the institution type used in your original application")
+                        existing.requested_features = requested_features
+                    existing.ownership_verified_at = verified_at
+                    db.commit()
+                    db.refresh(applicant)
+                return registration_result(applicant)
         raise HTTPException(409, "This domain is already registered. Use the original pending application details or contact EKEEKRTA support.")
 
     values = profile.model_dump(mode="json")
@@ -110,7 +151,31 @@ def register_institution(payload: InstitutionRegistration, request: Request, db:
         db.rollback()
         raise HTTPException(409, "Institution domain or account email is already registered. Contact the existing administrator.") from None
     db.refresh(user)
-    return user
+    return registration_result(user)
+
+
+@router.post("/application-status", response_model=ApplicationStatus)
+def application_status(payload: ApplicationStatusRequest, request: Request, response: Response,
+                       db: Session = Depends(get_db)):
+    if request_login_host(request):
+        raise HTTPException(403, "Check your application from the main EKEEKRTA site")
+    invalid = HTTPException(404, "This application receipt is invalid or expired")
+    try:
+        claims = decode_access_token(payload.receipt)
+    except JWTError:
+        raise invalid from None
+    if (claims.get("purpose") != APPLICATION_PURPOSE or type(claims.get("institution_id")) is not int
+            or type(claims.get("applicant_id")) is not int):
+        raise invalid
+    applicant = db.query(User).filter_by(id=claims["applicant_id"], institution_id=claims["institution_id"],
+                                         role=UserRole.admin).first()
+    if not applicant or not applicant.institution or applicant.institution.ownership_verified_at is None:
+        raise invalid
+    if (claims.get("domain") != applicant.institution.email_domain
+            or claims.get("verified_at") != verification_timestamp(applicant.institution)):
+        raise invalid
+    response.headers["Cache-Control"] = "no-store"
+    return ApplicationStatus(institution_name=applicant.institution.name, status=applicant.institution.status)
 
 
 @router.get("/login-profile")
@@ -133,6 +198,60 @@ def login_address(user: User = Depends(require_roles(UserRole.admin))):
     host = f"ekeekrta.{domain}"
     return {"url": f"https://{host}/login",
             "configured": settings.institution_login_hosts.get(host) == domain}
+
+
+@router.get("/current/onboarding")
+def current_onboarding(response: Response, db: Session = Depends(get_db),
+                       user: User = Depends(require_roles(UserRole.admin))):
+    institution_id = tenant(user)
+    institution = user.institution
+    accounts = db.query(User).filter(User.institution_id == institution_id)
+    courses = db.query(Course).filter(Course.institution_id == institution_id)
+    faculty = aliased(User)
+    instructor_courses = courses.join(faculty, Course.faculty_id == faculty.id).filter(
+        faculty.institution_id == institution_id, faculty.role == UserRole.faculty,
+    )
+    readiness = {
+        "department": db.query(Department.id).filter_by(institution_id=institution_id).first() is not None,
+        "instructor": accounts.filter_by(role=UserRole.faculty).first() is not None,
+        "student": accounts.filter_by(role=UserRole.student).first() is not None,
+        "logo": bool(institution.logo_url),
+        "requested_features": [option for option in feature_options(InstitutionType(institution.institution_type))
+                               if option["id"] in (institution.requested_features or [])],
+        "login_address": login_address(user),
+    }
+    if institution.institution_type == InstitutionType.training_institution.value:
+        batches = db.query(TrainingBatch).join(Course, TrainingBatch.course_id == Course.id).join(
+            faculty, TrainingBatch.trainer_id == faculty.id,
+        ).filter(TrainingBatch.institution_id == institution_id, Course.institution_id == institution_id,
+                 faculty.institution_id == institution_id, faculty.role == UserRole.faculty)
+        learner = aliased(User)
+        learner_batches = batches.join(
+            TrainingBatchEnrollment, TrainingBatchEnrollment.batch_id == TrainingBatch.id,
+        ).join(learner, TrainingBatchEnrollment.student_id == learner.id).filter(
+                 learner.institution_id == institution_id, learner.role == UserRole.student,
+                 TrainingBatchEnrollment.status.in_(("active", "completed")))
+        teaching_batch = batches.filter(TrainingBatch.status.in_(("planned", "active"))).order_by(
+            TrainingBatch.start_date, TrainingBatch.id,
+        ).first()
+        published_lessons = batches.join(TrainingModule).join(TrainingLesson).filter(TrainingModule.published.is_(True))
+        readiness.update(program=courses.first() is not None, batch=batches.first() is not None,
+                         setup_batch_id=teaching_batch.id if teaching_batch else None,
+                         enrollment=learner_batches.first() is not None, lesson=published_lessons.first() is not None)
+    else:
+        learner = aliased(User)
+        enrolled_courses = instructor_courses.join(Enrollment, Enrollment.course_id == Course.id).join(
+            learner, Enrollment.student_id == learner.id,
+        ).filter(
+            learner.institution_id == institution_id, learner.role == UserRole.student,
+        )
+        integration = db.query(ERPIntegration).filter_by(institution_id=institution_id).first()
+        readiness.update(course=instructor_courses.first() is not None, enrollment=enrolled_courses.first() is not None,
+                         hod=accounts.filter_by(role=UserRole.hod).first() is not None,
+                         erp_enabled=bool(integration and integration.enabled),
+                         erp_test_success=integration.last_test_success if integration else None)
+    response.headers["Cache-Control"] = "private, no-store"
+    return readiness
 
 
 @router.get("/current", response_model=InstitutionOut)

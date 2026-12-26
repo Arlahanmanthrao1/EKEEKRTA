@@ -1,0 +1,71 @@
+.feature-intro { margin: 0 0 18px; color: var(--ink-muted); }
+.feature-flex, .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.feature-flex { justify-content: space-between; }
+.integrations-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.integrations-layout > section { min-width: 0; }
+.feature-form fieldset { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.integrations-layout .field-label, .assignment-setup .field-label { min-width: 0; max-width: 100%; }
+.integrations-layout .field, .assignment-setup .field { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.integrations-layout .section-title-row { flex-wrap: wrap; }
+.feature-form fieldset { grid-template-columns: minmax(0, 1fr); }
+.feature-records { display: grid; gap: 8px; list-style: none; margin: 14px 0 0; padding: 0; }
+.feature-records > li { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.feature-records > li:last-child { border-bottom: 0; }
+.feature-records h3 { margin: 5px 0; font-size: 1rem; }
+.feature-records p { margin: 0; color: var(--ink-muted); font-size: .9rem; }
+.feature-records > li > div { min-width: 0; overflow-wrap: anywhere; }
+.feature-records dl { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 0; }
+.feature-records dt { color: var(--ink-muted); font-size: .8rem; }
+.feature-records dd { margin: 4px 0 0; font-weight: 600; }
+.training-attendance { margin: 12px 0 24px; }
+.training-attendance-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.training-attendance-grid .stat-card { min-height: 0; min-width: 0; }
+.attendance-learners { flex: 0 0 100%; min-width: 0; }
+.attendance-learners summary { cursor: pointer; }
+.attendance-learners ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.attendance-learners li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; overflow-wrap: anywhere; }
+.assignment-setup .form-row { flex-wrap: wrap; }
+.assignment-setup { grid-template-columns: minmax(0, 1fr); }
+.assignment-setup .fixed-course-label { min-width: 0; }
+.assignment-details { margin: 6px 0 12px; overflow-wrap: anywhere; }
+.assignment-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assignment-details p { margin: 5px 0; }
+.course-workspace-grid, .workspace-record-list { grid-template-columns: minmax(0, 1fr); }
+.course-workspace-section, .course-workspace-hero > div, .course-workspace-compact-title > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.course-workspace-section .field { min-width: 0; max-width: 100%; }
+.course-workspace-section fieldset { min-width: 0; }
+
+@media (max-width: 1000px) {
+  .training-attendance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .integrations-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .course-workspace-section .section-title-row, .course-workspace-section .form-row, .class-history-list dl { flex-wrap: wrap; }
+  .course-workspace-section .section-title-row > div { min-width: 0; }
+  .course-section-nav { white-space: nowrap; }
+  .portal-main { transition: none; }
+  .student-portal-topbar .student-top-nav { min-width: 0; max-width: 100%; margin-inline: 0; }
+}
+@media (max-width: 480px) {
+  .training-attendance-grid { gap: 8px; }
+  .training-attendance-grid .stat-card { padding: 12px; }
+  .feature-records dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .feature-form .btn { min-height: 44px; }
+  .assignment-submission .inline-submit { flex-wrap: wrap; }
+  .assignment-setup .assessment-fields.form-grid { grid-template-columns: minmax(0, 1fr); }
+  .course-workspace-section .section-title-row { align-items: flex-start; flex-direction: column; }
+  .course-workspace-section .section-title-row .pill { max-width: 100%; white-space: normal; }
+}
+
+.meeting-platforms { margin-bottom: 20px; }
+.meeting-platforms ul { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.meeting-platforms li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--line, #8d9bb36b); padding: 14px; border-radius: 10px; }
+.meeting-platforms h3 { margin: 0 0 3px; font-size: 1rem; }
+.meeting-platforms p { margin: 0; color: var(--ink-muted); }
+.meeting-platform-icon { display: grid; place-items: center; inline-size: 40px; block-size: 40px; border-radius: 9px; font-weight: 700; background: #d5f4e8; color: #116454; }
+.meeting-platform-icon[data-platform="zoom"] { background: #dce8ff; color: #184bc2; }
+.meeting-platform-icon[data-platform="google"] { background: #f8ebd5; color: #785525; }
+@media (max-width: 560px) {
+  .meeting-platforms li { grid-template-columns: auto minmax(0, 1fr); }
+  .meeting-platforms .pill { grid-column: 2; justify-self: start; }
+}

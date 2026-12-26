@@ -139,6 +139,8 @@
   padding: 7px 16px;
 }
 
+.classroom-meet-name { font-size: .75rem; font-weight: 700; }
+
 .classroom-status {
   display: inline-flex;
   align-items: center;
@@ -417,6 +419,9 @@
 .classroom-controls-title { margin-inline-end: auto; color: var(--room-muted); font-size: .78rem; font-weight: 700; }
 .classroom-note-taker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .classroom-recording-status { color: var(--room-muted); font-size: .75rem; }
+.classroom-caption-preview { color: var(--room-muted); font-size: .75rem; max-width: min(100%, 32rem); overflow-wrap: anywhere; }
+.classroom-caption-preview summary { cursor: pointer; }
+.classroom-caption-preview p { margin: 4px 0; }
 .classroom-control {
   display: inline-flex;
   align-items: center;

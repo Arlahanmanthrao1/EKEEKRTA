@@ -25,6 +25,14 @@ function ThemeChoices({ name, options, value, onChange }) {
 export default function SettingsPage() {
   const { user, logout, refreshUser } = useAuth();
   const { preference, setPreference, institutionDefault, setInstitutionDefault } = useTheme();
+  const cameraFramingKey = "ekeekrta-camera-framing:" + user.id;
+  const [cameraFraming, setCameraFraming] = useState(() => localStorage.getItem(cameraFramingKey) === "on");
+
+  function updateCameraFraming(event) {
+    const enabled = event.target.checked;
+    localStorage.setItem(cameraFramingKey, enabled ? "on" : "off");
+    setCameraFraming(enabled);
+  }
   const [institutionChoice, setInstitutionChoice] = useState(institutionDefault);
   const [grading, setGrading] = useState({ grading_scale_max: user.institution?.grading_scale_max ?? 10,
     passing_grade_point: user.institution?.passing_grade_point ?? 4 });
@@ -64,6 +72,11 @@ export default function SettingsPage() {
         <p className="section-eyebrow">Your account</p><h2 className="section-title">Appearance</h2>
         <p className="settings-description">Choose how EKEEKRTA looks on this browser. This does not change anyone else’s dashboard.</p>
         <ThemeChoices name="personal-theme" options={personalOptions} value={preference} onChange={setPreference} />
+      </section>
+      <section className="card panel-card settings-card">
+        <h2 className="section-title">Camera framing</h2>
+        <label><input type="checkbox" checked={cameraFraming} onChange={updateCameraFraming} aria-describedby="camera-framing-help" /> Automatically center my face</label>
+        <p id="camera-framing-help" className="settings-description">Applies when joining a self-hosted Ekeekrta Meet class on this browser. Works with your camera on and shares framing coordinates with other participants.</p>
       </section>
       {user.role === "admin" && <section className="card panel-card settings-card">
         <p className="section-eyebrow">Institution controls</p><h2 className="section-title">Default appearance</h2>

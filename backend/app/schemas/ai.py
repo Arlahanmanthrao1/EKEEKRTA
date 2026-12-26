@@ -113,6 +113,11 @@ class AICourseQuestionIn(BaseModel):
     question: str = Field(min_length=3, max_length=500)
 
 
+class AIStudyResourcesIn(BaseModel):
+    course_id: int = Field(gt=0)
+    topic: str = Field(default="", max_length=120)
+
+
 class AICourseScenarioIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     course_id: int

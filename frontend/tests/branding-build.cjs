@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 const brand = JSON.parse(read('src/branding/brand.json'));
 const html = read('.jaas-build-check/index.html');
-assert.ok(html.includes(`<title>${brand.name}</title>`));
+assert.ok(html.includes(`<title>Ekeekrta LMS | Learning platform for universities and training institutions</title>`));
 assert.ok(html.includes(`name="application-name" content="${brand.name}"`));
 assert.ok(html.includes(`name="description" content="${brand.description}"`));
 assert.ok(html.includes(`name="theme-color" content="${brand.themeColor}"`));

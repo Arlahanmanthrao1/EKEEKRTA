@@ -105,6 +105,34 @@ class ProgrammingAssessmentTest(unittest.TestCase):
         bad_language = self.request("POST","/programming/run",2,json={"assessment_id":assessment_id,"language":"java","source_code":"class Main {}","stdin":""})
         self.assertEqual(bad_language.status_code,422)
 
+    @patch("app.routers.programming.execute_code")
+    def test_programming_deadline_and_scoped_attempt_history(self, execute):
+        assessment = self.create()
+        assessment_id = assessment.json()["id"]
+        path = f"/programming/assessments/{assessment_id}/submissions"
+        self.db.add(ProgrammingSubmission(
+            assessment_id=assessment_id, student_id=2, language="python", source_code="print(5)",
+            passed_count=1, total_count=2, score=50, results=[{"case": 2, "hidden": True, "output": None}],
+        ))
+        self.db.commit()
+        history = self.request("GET", f"{path}/me", 2).json()
+        self.assertEqual(history[0]["score"], 50)
+        self.assertNotIn("source_code", history[0])
+        self.assertEqual(self.request("GET", path, 2).status_code, 403)
+        self.assertEqual(self.request("GET", path, 1).json()[0]["student_name"], "Student")
+        self.assertEqual(self.request("GET", f"{path}/{history[0]['id']}", 1).json()["source_code"], "print(5)")
+        self.assertIn(self.request("GET", f"{path}/{history[0]['id']}", 4).status_code, (403, 404))
+
+        closed = self.request("POST", "/programming/assessments", 1, json={
+            "course_id": 1, "title": "Past assessment", "allowed_languages": ["python"],
+            "due_date": "2000-01-01T00:00:00Z", "test_cases": [{"expected_output": "1"}],
+        }).json()["id"]
+        response = self.request("POST", f"/programming/assessments/{closed}/submit", 2, json={
+            "language": "python", "source_code": "print(1)",
+        })
+        self.assertEqual(response.status_code, 409)
+        execute.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

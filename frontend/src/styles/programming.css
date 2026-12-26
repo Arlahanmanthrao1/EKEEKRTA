@@ -1,4 +1,12 @@
 .programming-builder { display: grid; gap: 20px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+.assessment-fields { border: 0; margin: 0; min-width: 0; padding: 0; }
+.assignment-grading { display: grid; gap: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.assignment-grading form { display: grid; gap: 12px; justify-items: start; }
+.assignment-grading form > .assessment-fields, .assignment-grading form > .split-row { width: 100%; }
+.assignment-receipt { display: grid; gap: 6px; justify-items: start; }
+.assignment-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
+.programming-history { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.programming-history h2 { width: 100%; }
 .programming-languages { display: flex; flex-wrap: wrap; gap: 14px 20px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .programming-languages legend, .programming-test-builder legend { padding: 0 7px; font-weight: 600; }
 .programming-test-builder { display: grid; grid-template-columns: 1fr 1fr minmax(90px,.25fr); gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); }

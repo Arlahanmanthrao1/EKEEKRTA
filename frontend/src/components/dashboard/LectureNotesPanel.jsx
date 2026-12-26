@@ -24,11 +24,31 @@ const sourceLabels = {
   faculty_corrected_jitsi: "Faculty-corrected class captions",
 };
 
+function CapturedTranscript({ lecture }) {
+  const { raw_caption_transcript, vocabulary_adjustments } = lecture.summary;
+  return <>
+    <details>
+      <summary>{raw_caption_transcript ? "View transcript with technical corrections" : "View captured transcript"}</summary>
+      <pre className="lecture-captured-transcript">{lecture.transcript}</pre>
+    </details>
+    {raw_caption_transcript && <details>
+      <summary>View original speech captions</summary>
+      <pre className="lecture-captured-transcript">{raw_caption_transcript}</pre>
+      {!!vocabulary_adjustments?.length && <ul>
+        {vocabulary_adjustments.map(({ recognized, term }, index) =>
+          <li key={index}>{recognized} → {term}</li>)}
+      </ul>}
+    </details>}
+  </>;
+}
+
 export function LectureReviewControls({ lecture, busy, onReview, onEdit, onPublication }) {
   const candidates = lecture.summary.candidate_notes || lecture.summary.notes || [];
   const candidateTopics = lecture.summary.candidate_topics || lecture.summary.topics || [];
   const [selectedNotes, setSelectedNotes] = useState(() => (lecture.summary.notes || []).map(note => note.statement_number));
   const [selectedTopics, setSelectedTopics] = useState(() => lecture.summary.topics || []);
+  const [transcriptChecked, setTranscriptChecked] = useState(false);
+  const needsTranscriptCheck = lecture.transcript_source === "jitsi_live_captions";
   const sameSelection = (selected, approved) => selected.length === approved.length
     && selected.every(item => approved.includes(item));
   const selectionSaved = sameSelection(selectedNotes, (lecture.summary.notes || []).map(note => note.statement_number))
@@ -44,7 +64,11 @@ export function LectureReviewControls({ lecture, busy, onReview, onEdit, onPubli
         {candidates.map(note => <label className="check-row" key={note.statement_number}><input type="checkbox" checked={selectedNotes.includes(note.statement_number)} onChange={() => toggleNote(note.statement_number)} />{noteReference(note)}: {note.text}</label>)}
       </fieldset>
       {candidateTopics.length > 0 && <fieldset><legend>Approve topic labels</legend><div className="lecture-topic-options">{candidateTopics.map(topic => <label className="check-row" key={topic}><input type="checkbox" checked={selectedTopics.includes(topic)} onChange={() => toggleTopic(topic)} />{topic}</label>)}</div></fieldset>}
-      <div className="lecture-review-actions"><button className="btn btn-soft" type="button" disabled={busy || !selectedNotes.length} onClick={() => onReview(lecture, selectedNotes, selectedTopics)}>{busy ? "Saving…" : "Save reviewed selection"}</button><button className="btn btn-soft" type="button" disabled={busy} onClick={() => onEdit(lecture)}>Correct transcript</button>{lecture.status === "reviewed" && <button className="btn btn-primary" type="button" disabled={busy || !selectionSaved} onClick={() => onPublication(lecture, true)}>Publish approved notes</button>}</div>
+      {needsTranscriptCheck && <label className="check-row lecture-transcript-confirmation">
+        <input type="checkbox" checked={transcriptChecked} onChange={event => setTranscriptChecked(event.target.checked)} />
+        I checked the captured transcript and the selected excerpts against what was taught.
+      </label>}
+      <div className="lecture-review-actions"><button className="btn btn-soft" type="button" disabled={busy || !selectedNotes.length || (needsTranscriptCheck && !transcriptChecked)} onClick={() => onReview(lecture, selectedNotes, selectedTopics, transcriptChecked)}>{busy ? "Saving…" : "Save reviewed selection"}</button><button className="btn btn-soft" type="button" disabled={busy} onClick={() => onEdit(lecture)}>Correct transcript</button>{lecture.status === "reviewed" && <button className="btn btn-primary" type="button" disabled={busy || !selectionSaved} onClick={() => onPublication(lecture, true)}>Publish approved notes</button>}</div>
       {lecture.status === "reviewed" && !selectionSaved && <p role="status">Save your changed selection before publishing.</p>}
     </>}
     {lecture.status === "published" && <div className="lecture-review-actions"><button className="btn btn-soft" type="button" disabled={busy} onClick={() => onPublication(lecture, false)}>Unpublish</button></div>}
@@ -55,6 +79,7 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
   const [lectures, setLectures] = useState([]);
   const [sessionId, setSessionId] = useState("");
   const [transcript, setTranscript] = useState("");
+  const [editingTranscript, setEditingTranscript] = useState(false);
   const [permissionsConfirmed, setPermissionsConfirmed] = useState(false);
   const [recordingCapabilities, setRecordingCapabilities] = useState(null);
   const [recordings, setRecordings] = useState([]);
@@ -66,6 +91,13 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const completed = sessions.filter(session => session.ended_at);
+
+  useEffect(() => {
+    const target = window.location.hash.slice(1);
+    if (lectures.some(lecture => target === `lecture-class-${lecture.session_id}`)) {
+      document.getElementById(target)?.scrollIntoView({ block: "start" });
+    }
+  }, [lectures]);
 
   const load = async () => {
     const [lectureRows, recordingRows, captionRows] = await Promise.all([
@@ -98,8 +130,10 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
     setBusy(true); setError(""); setMessage("");
     const endpoint = `/ai/lectures/sessions/${id}/live-captions`;
     try {
-      await apiFetch(discard ? endpoint : `${endpoint}/prepare`, { method: discard ? "DELETE" : "POST" });
-      setMessage(discard ? "Saved captions discarded." : "Private notes draft prepared from class captions.");
+      const prepared = await apiFetch(discard ? endpoint : `${endpoint}/prepare`, { method: discard ? "DELETE" : "POST" });
+      setMessage(discard ? "Saved captions discarded." : prepared.summary.method === "transcript_only"
+        ? "Private transcript saved. Correct or add lecture content to prepare notes."
+        : "Private notes draft prepared from class captions.");
       await load();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
@@ -146,7 +180,7 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
       await apiFetch(`/ai/lectures/sessions/${sessionId}/transcript`, {
         method: "POST", body: JSON.stringify({ transcript, transcript_source: "faculty_text", permissions_confirmed: permissionsConfirmed }),
       });
-      setTranscript(""); setSessionId(""); setPermissionsConfirmed(false); setMessage("Extractive summary and notes prepared. Review every statement before publishing.");
+      setTranscript(""); setSessionId(""); setEditingTranscript(false); setPermissionsConfirmed(false); setMessage("Extractive summary and notes prepared. Review every statement before publishing.");
       await load();
     } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
@@ -162,11 +196,11 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
     } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
   };
-  const review = async (lecture, included_statement_numbers, included_topics) => {
+  const review = async (lecture, included_statement_numbers, included_topics, transcript_checked) => {
     setBusy(true); setError(""); setMessage("");
     try {
       await apiFetch(`/ai/lectures/${lecture.id}/review`, {
-        method: "PATCH", body: JSON.stringify({ included_statement_numbers, included_topics }),
+        method: "PATCH", body: JSON.stringify({ included_statement_numbers, included_topics, transcript_checked }),
       });
       setMessage("Selection saved. Check the revised summary below before publishing.");
       await load();
@@ -175,9 +209,10 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
   };
   const editTranscript = lecture => {
     setSessionId(String(lecture.session_id)); setTranscript(lecture.transcript || "");
+    setEditingTranscript(true);
     setPermissionsConfirmed(false);
-    setMessage("Correct the original transcript and prepare a new private draft. Existing publication must be removed first.");
-    document.getElementById("lecture-notes")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setMessage("Correct the captured words, then prepare a new private draft. Use sentence breaks to help the note-taker identify complete statements.");
+    document.getElementById("lecture-transcript-input")?.focus();
   };
 
   return <section className="card panel-card course-workspace-section lecture-notes-panel" id="lecture-notes">
@@ -213,8 +248,8 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
         </div>
       </div>)}
       {!completed.length ? <EmptyState>End a class before preparing lecture notes.</EmptyState> : <form className="lecture-transcript-form" onSubmit={prepare}>
-        <label className="field-label">Completed class<select className="field" value={sessionId} onChange={event => setSessionId(event.target.value)} required><option value="">Choose a class</option>{completed.map(session => <option key={session.id} value={session.id}>Class #{session.id} · ended {new Date(session.ended_at).toLocaleString()}</option>)}</select></label>
-        <label className="field-label">Verified lecture transcript<textarea className="field" rows="8" minLength="180" maxLength="100000" value={transcript} onChange={event => setTranscript(event.target.value)} placeholder="Paste the actual lecture transcript. Check personal information and errors before submitting." required /></label>
+        <label className="field-label">Completed class<select className="field" value={sessionId} onChange={event => { setSessionId(event.target.value); if (editingTranscript) { setTranscript(""); setEditingTranscript(false); setPermissionsConfirmed(false); } }} required><option value="">Choose a class</option>{completed.map(session => <option key={session.id} value={session.id}>Class #{session.id} · ended {new Date(session.ended_at).toLocaleString()}</option>)}</select></label>
+        <label className="field-label">Verified lecture transcript<textarea id="lecture-transcript-input" className="field" rows="8" minLength={editingTranscript ? 90 : 180} maxLength="100000" value={transcript} onChange={event => setTranscript(event.target.value)} placeholder="Paste the actual lecture transcript. Check personal information and errors before submitting." required /></label>
         <label className="check-row"><input type="checkbox" checked={permissionsConfirmed} onChange={event => setPermissionsConfirmed(event.target.checked)} required />I confirm this lecture text may be processed and I removed sensitive personal details.</label>
         <button className="btn btn-primary" disabled={busy || !permissionsConfirmed}>{busy ? "Preparing…" : "Prepare review draft"}</button>
       </form>}
@@ -222,10 +257,25 @@ export default function LectureNotesPanel({ courseId, sessions, manager = false 
     {error && <div className="error-banner" role="alert">{error}</div>}
     {message && <div className="success-banner" role="status">{message}</div>}
     {!lectures.length && <EmptyState>{manager ? "No lecture digest has been prepared for this course." : "Faculty has not published lecture notes for this course yet."}</EmptyState>}
-    <div className="lecture-digest-list">{lectures.map(lecture => <article key={lecture.id}>
+    <div className="lecture-digest-list">{lectures.map(lecture => lecture.summary.method === "transcript_only" ? (
+      <article key={lecture.id} id={`lecture-class-${lecture.session_id}`}>
+        <div className="section-title-row"><h3>Class #{lecture.session_id}</h3><span className="pill pill-muted">Private transcript</span></div>
+        <p>We saved the captions, but there wasn’t enough clear lecture content to create notes.</p>
+        <CapturedTranscript lecture={lecture} />
+        <button type="button" className="btn btn-soft" disabled={busy} onClick={() => editTranscript(lecture)}>Correct transcript</button>
+      </article>
+    ) : <article key={lecture.id} id={`lecture-class-${lecture.session_id}`}>
       <div className="section-title-row"><div><h3>Class #{lecture.session_id}</h3><p>{sourceLabels[lecture.transcript_source] || lecture.transcript_source} · {lecture.summary.statement_count} source statements</p></div><span className={`pill ${lecture.status === "published" ? "pill-ok" : lecture.status === "reviewed" ? "pill-info" : "pill-muted"}`}>{lecture.status === "published" ? "Published" : lecture.status === "reviewed" ? "Reviewed · private" : "Private draft"}</span></div>
       {manager && lecture.summary.model_provenance && <p className="lecture-model-provenance">Speech model: {lecture.summary.model_provenance.speech_model_id} · segments {lecture.summary.model_provenance.segment_count} · average confidence {Math.round(lecture.summary.model_provenance.average_confidence * 100)}% · slide evidence {lecture.summary.model_provenance.slide_count || 0}{lecture.summary.model_provenance.corrected_by_faculty ? " · faculty corrected" : ""}</p>}
-      <p className="lecture-summary">{lecture.summary.summary}</p>
+      {manager && lecture.summary.notes_model_id && <p className="lecture-model-provenance">Notes model · {lecture.summary.notes_model_id}</p>}
+      {manager && lecture.transcript_source === "jitsi_live_captions" && <>
+        <p className="footnote">{lecture.summary.vocabulary_adjustments?.length
+          ? "Technical vocabulary resolved some sound-alike words. Compare the two transcripts before approving the notes."
+          : "These excerpts use the words recognized in the meeting. Review them before approving the notes."}</p>
+        <CapturedTranscript lecture={lecture} />
+      </>}
+      {(lecture.transcript_source !== "jitsi_live_captions" || lecture.status === "published") &&
+        <p className="lecture-summary">{lecture.summary.summary}</p>}
       {lecture.summary.topics?.length > 0 && <div className="lecture-topics">{lecture.summary.topics.map(topic => <span className="pill pill-muted" key={topic}>{topic}</span>)}</div>}
       <div className="lecture-note-list">{lecture.summary.notes?.map(note => <blockquote key={note.statement_number}><p>{note.text}</p><cite>{noteReference(note)}</cite></blockquote>)}</div>
       {manager && <LectureReviewControls key={`${lecture.id}-${lecture.status}-${lecture.summary.summary}`} lecture={lecture} busy={busy} onReview={review} onEdit={editTranscript} onPublication={publication} />}

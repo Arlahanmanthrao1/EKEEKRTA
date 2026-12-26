@@ -1,4 +1,8 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.assignment import as_utc
 
 
 SUPPORTED_LANGUAGES = {"python", "java", "c", "c++", "javascript"}
@@ -17,12 +21,15 @@ class ProgrammingAssessmentCreate(BaseModel):
     description: str | None = Field(default=None, max_length=10000)
     allowed_languages: list[str] = Field(min_length=1, max_length=5)
     starter_code: str | None = Field(default=None, max_length=50000)
+    due_date: datetime | None = None
     test_cases: list[ProgrammingTestCaseCreate] = Field(min_length=1, max_length=5)
+
+    _normalize_deadline = field_validator("due_date")(as_utc)
 
     @field_validator("title")
     @classmethod
     def validate_title(cls, value):
-        if not value.strip():
+        if len(value.strip()) < 2:
             raise ValueError("Enter an assessment title")
         return value.strip()
 

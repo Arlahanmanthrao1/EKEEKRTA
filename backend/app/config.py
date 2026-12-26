@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     native_slide_ocr_model_id: str = ""
     # Optional faculty-trained extractive ranker. Empty uses the built-in baseline.
     native_lecture_ranker_path: str = ""
+    native_technical_pronunciations_path: str = ""
     native_model_timeout_minutes: int = Field(default=120, ge=1, le=720)
     # Short-command speech model. This is a separate reviewed executable from
     # lecture transcription and never falls back to browser/cloud speech.

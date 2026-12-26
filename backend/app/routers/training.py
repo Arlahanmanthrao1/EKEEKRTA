@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 from jose import JWTError
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -56,13 +56,78 @@ def _batch_query(db: Session, user: User):
     return query
 
 
-def _batch(db: Session, user: User, batch_id: int, manage: bool = False) -> TrainingBatch:
-    batch = _batch_query(db, user).filter(TrainingBatch.id == batch_id).first()
+def _batch(db: Session, user: User, batch_id: int, manage: bool = False, lock: bool = False) -> TrainingBatch:
+    query = _batch_query(db, user).filter(TrainingBatch.id == batch_id)
+    batch = (query.with_for_update() if lock else query).first()
     if not batch:
         raise HTTPException(404, "Training batch not found")
     if manage and user.role not in (UserRole.admin, UserRole.faculty):
         raise HTTPException(403, "You cannot manage this training batch")
     return batch
+
+
+def _completed_classes():
+    return and_(ClassSession.training_batch_id == TrainingBatch.id, ClassSession.course_id == TrainingBatch.course_id,
+                ClassSession.ended_at.is_not(None))
+
+
+@router.get("/attendance")
+def training_attendance(response: Response, detailed: bool = False, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    """Only finalized classes contribute to attendance for the authorized batch memberships."""
+    allowed = _batch_query(db, user).with_entities(TrainingBatch.id).subquery()
+    allowed_ids = select(allowed.c.id)
+    membership = db.query(TrainingBatchEnrollment).join(User, TrainingBatchEnrollment.student_id == User.id).filter(
+        TrainingBatchEnrollment.status.in_(("active", "completed")), User.role == UserRole.student,
+        User.institution_id == tenant(user), TrainingBatchEnrollment.batch_id.in_(allowed_ids),
+    )
+    own = user.role == UserRole.student
+    if own:
+        membership = membership.filter(TrainingBatchEnrollment.student_id == user.id)
+    members = membership.with_entities(
+        TrainingBatchEnrollment.batch_id, TrainingBatchEnrollment.student_id, TrainingBatchEnrollment.enrolled_at,
+    ).subquery()
+    class_counts = dict(db.query(TrainingBatch.id, func.count(ClassSession.id)).join(
+        ClassSession, _completed_classes(),
+    ).filter(TrainingBatch.id.in_(allowed_ids)).group_by(TrainingBatch.id).all())
+    present = db.query(Attendance.id).filter(
+        Attendance.session_id == ClassSession.id, Attendance.student_id == members.c.student_id,
+        Attendance.present.is_(True),
+    ).correlate(ClassSession, members).exists()
+    counts = db.query(TrainingBatch.id, func.count(ClassSession.id), func.sum(case((present, 1), else_=0))).join(
+        members, members.c.batch_id == TrainingBatch.id,
+    ).join(
+        ClassSession, and_(_completed_classes(), ClassSession.scheduled_at >= members.c.enrolled_at),
+    ).group_by(TrainingBatch.id)
+    by_batch = {batch_id: (expected, attended) for batch_id, expected, attended in counts.all()}
+
+    def attendance_counts(expected: int, attended: int) -> dict:
+        return {"expected": expected, "attended": attended, "missed": expected - attended,
+                "percentage": round(100 * attended / expected, 1) if expected else None}
+
+    learners_by_batch = {}
+    if detailed and not own:
+        learner_counts = {(batch_id, student_id): (expected, attended)
+                          for batch_id, expected, attended, student_id in counts.add_columns(
+                              members.c.student_id,
+                          ).group_by(members.c.student_id)}
+        for batch_id, student_id, name in membership.with_entities(
+            TrainingBatchEnrollment.batch_id, User.id, User.name,
+        ).order_by(User.name, User.id):
+            expected, attended = learner_counts.get((batch_id, student_id), (0, 0))
+            learners_by_batch.setdefault(batch_id, []).append({
+                "id": student_id, "name": name, **attendance_counts(expected, attended),
+            })
+    rows = []
+    for batch in _batch_query(db, user).order_by(TrainingBatch.start_date.desc(), TrainingBatch.id.desc()):
+        expected, attended = by_batch.get(batch.id, (0, 0))
+        rows.append({"batch_id": batch.id, "name": batch.name, "code": batch.code,
+                     "held": expected if own else class_counts.get(batch.id, 0),
+                     **attendance_counts(expected, attended),
+                     "learners": learners_by_batch.get(batch.id, [])})
+    response.headers["Cache-Control"] = "private, no-store"
+    totals = attendance_counts(sum(row["expected"] for row in rows), sum(row["attended"] for row in rows))
+    return {"held": sum(row["held"] for row in rows), **totals, "batches": rows}
 
 
 def _batch_data(db: Session, batch: TrainingBatch) -> dict:
@@ -105,12 +170,10 @@ def _ensure_course_enrollment(db: Session, batch: TrainingBatch, student_id: int
 def _enroll(db: Session, batch: TrainingBatch, student: User) -> tuple[TrainingBatchEnrollment, bool]:
     if student.role != UserRole.student or student.institution_id != batch.institution_id:
         raise HTTPException(422, "Learner does not belong to this training institution")
-    if batch.course.department and student.department != batch.course.department:
+    if batch.course.department and (student.department or "").lower() != batch.course.department.lower():
         raise HTTPException(422, "Learner belongs to a different domain")
     existing = db.query(TrainingBatchEnrollment).filter_by(batch_id=batch.id, student_id=student.id).first()
-    if existing:
-        if existing.status == "withdrawn":
-            existing.status = "active"; existing.completed_at = None
+    if existing and existing.status != "withdrawn":
         _ensure_course_enrollment(db, batch, student.id)
         return existing, False
     active = db.query(func.count(TrainingBatchEnrollment.id)).filter(
@@ -119,8 +182,11 @@ def _enroll(db: Session, batch: TrainingBatch, student: User) -> tuple[TrainingB
     ).scalar() or 0
     if active >= batch.capacity:
         raise HTTPException(409, "Batch capacity has been reached")
-    record = TrainingBatchEnrollment(batch_id=batch.id, student_id=student.id)
-    db.add(record); _ensure_course_enrollment(db, batch, student.id)
+    record = existing or TrainingBatchEnrollment(batch_id=batch.id, student_id=student.id)
+    record.status = "active"
+    record.completed_at = None
+    db.add(record)
+    _ensure_course_enrollment(db, batch, student.id)
     return record, True
 
 
@@ -162,8 +228,10 @@ def get_batch(batch_id: int, db: Session = Depends(get_db), user: User = Depends
 @router.patch("/batches/{batch_id}", response_model=TrainingBatchOut)
 def update_batch(batch_id: int, payload: TrainingBatchUpdate, db: Session = Depends(get_db),
                  user: User = Depends(require_roles(UserRole.admin, UserRole.faculty))):
-    batch = _batch(db, user, batch_id, manage=True)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
     values = payload.model_dump(exclude_unset=True)
+    if any(value is None for value in values.values()):
+        raise HTTPException(422, "Batch settings cannot be set to null")
     if "trainer_id" in values:
         if user.role != UserRole.admin:
             raise HTTPException(403, "Only administrators can reassign trainers")
@@ -189,8 +257,9 @@ def update_batch(batch_id: int, payload: TrainingBatchUpdate, db: Session = Depe
 
 
 @router.get("/batches/{batch_id}/learners", response_model=list[BatchEnrollmentOut])
-def list_learners(batch_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    batch = _batch(db, user, batch_id)
+def list_learners(batch_id: int, db: Session = Depends(get_db),
+                  user: User = Depends(require_roles(UserRole.admin, UserRole.faculty))):
+    batch = _batch(db, user, batch_id, manage=True)
     rows = db.query(TrainingBatchEnrollment).options(joinedload(TrainingBatchEnrollment.student)).filter(
         TrainingBatchEnrollment.batch_id == batch.id).order_by(TrainingBatchEnrollment.enrolled_at).all()
     return [{"id": row.id, "batch_id": row.batch_id, "student_id": row.student_id,
@@ -222,7 +291,7 @@ def available_learners(batch_id: int, db: Session = Depends(get_db),
 @router.post("/batches/{batch_id}/learners", response_model=BatchEnrollmentOut, status_code=201)
 def add_learner(batch_id: int, payload: BatchEnrollmentCreate, db: Session = Depends(get_db),
                 user: User = Depends(require_roles(UserRole.admin, UserRole.faculty))):
-    batch = _batch(db, user, batch_id, manage=True)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
     student = db.get(User, payload.student_id)
     record, created = _enroll(db, batch, student) if student else (None, False)
     if not student:
@@ -239,8 +308,8 @@ def add_learner(batch_id: int, payload: BatchEnrollmentCreate, db: Session = Dep
 @router.post("/batches/{batch_id}/learners/csv")
 async def import_learners_csv(batch_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
                               user: User = Depends(require_roles(UserRole.admin, UserRole.faculty))):
-    batch = _batch(db, user, batch_id, manage=True)
     data = await file.read(1_000_001)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
     if len(data) > 1_000_000:
         raise HTTPException(413, "CSV exceeds the 1 MB limit")
     try:
@@ -258,11 +327,12 @@ async def import_learners_csv(batch_id: int, file: UploadFile = File(...), db: S
         if not any(identity) or identity in seen:
             errors.append({"line": line, "error": "Missing or duplicate learner identity"}); continue
         seen.add(identity)
-        student = db.query(User).filter(
-            User.institution_id == tenant(user), User.role == UserRole.student,
-            or_(User.email == email if email else False,
-                User.institutional_id == official_id if official_id else False),
-        ).first()
+        query = db.query(User).filter(User.institution_id == tenant(user), User.role == UserRole.student)
+        if email:
+            query = query.filter(User.email == email)
+        if official_id:
+            query = query.filter(User.institutional_id == official_id)
+        student = query.first()
         if not student:
             errors.append({"line": line, "error": "Learner account not found"}); continue
         try:
@@ -279,7 +349,7 @@ async def import_learners_csv(batch_id: int, file: UploadFile = File(...), db: S
 @router.delete("/batches/{batch_id}/learners/{student_id}", status_code=204)
 def remove_learner(batch_id: int, student_id: int, db: Session = Depends(get_db),
                    user: User = Depends(require_roles(UserRole.admin, UserRole.faculty))):
-    batch = _batch(db, user, batch_id, manage=True)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
     record = db.query(TrainingBatchEnrollment).filter_by(batch_id=batch.id, student_id=student_id).first()
     if not record or record.status == "withdrawn":
         raise HTTPException(404, "Learner is not enrolled in this batch")
@@ -568,8 +638,12 @@ def _progress(db: Session, batch: TrainingBatch, student: User) -> dict:
     quiz_ids = [value for (value,) in db.query(Quiz.id).filter(Quiz.course_id == batch.course_id).all()]
     quizzes_done = db.query(func.count(func.distinct(QuizAttempt.quiz_id))).filter(
         QuizAttempt.student_id == student.id, QuizAttempt.quiz_id.in_(quiz_ids)).scalar() if quiz_ids else 0
-    session_ids = [value for (value,) in db.query(ClassSession.id).filter(ClassSession.training_batch_id == batch.id).all()]
-    attended = db.query(func.count(Attendance.id)).filter(
+    session_ids = [value for (value,) in db.query(ClassSession.id).join(
+        TrainingBatchEnrollment, and_(TrainingBatchEnrollment.batch_id == batch.id,
+                                      TrainingBatchEnrollment.student_id == student.id),
+    ).filter(ClassSession.training_batch_id == batch.id, ClassSession.course_id == batch.course_id,
+             ClassSession.ended_at.is_not(None), ClassSession.scheduled_at >= TrainingBatchEnrollment.enrolled_at).all()]
+    attended = db.query(func.count(func.distinct(Attendance.session_id))).filter(
         Attendance.student_id == student.id, Attendance.session_id.in_(session_ids), Attendance.present.is_(True)).scalar() if session_ids else 0
     rates = {
         "lessons": round(100 * lessons_done / len(lesson_ids)) if lesson_ids else None,

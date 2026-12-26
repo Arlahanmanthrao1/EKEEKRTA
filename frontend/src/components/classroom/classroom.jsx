@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { postAttendanceEvent } from "../../api/attendanceApi";
 import { apiFetch } from "../../api/client";
+import { brand } from "../../branding/Brand";
 import Icon from "./ClassroomIcon";
 import ClassroomLayoutPicker from "./ClassroomLayoutPicker";
 import ParticipantsPanel from "./ParticipantsPanel";
@@ -226,6 +227,14 @@ export default function Classroom({ roomId, courseId, courseName, studentId, stu
             prejoinConfig: { enabled: false },
             startWithAudioMuted: !isFaculty,
             startWithVideoMuted: !isFaculty,
+            ...(connection.provider === "jitsi" && {
+              faceLandmarks: {
+                enableFaceCentering: localStorage.getItem("ekeekrta-camera-framing:" + studentId) === "on",
+                enableFaceExpressionsDetection: false,
+                enableDisplayFaceExpressions: false,
+                enableRTCStats: false,
+              },
+            }),
             toolbarButtons: [],
             disableTileView: true,
             disableTileEnlargement: true,
@@ -540,7 +549,9 @@ export default function Classroom({ roomId, courseId, courseName, studentId, stu
         apiRef.current?.executeCommand("stopRecording", recordingModeRef.current, false);
         await new Promise(resolve => window.setTimeout(resolve, 1200));
       }
-      await apiFetch(`/attendance/sessions/${sessionId}/end`, { method: "PATCH" });
+      const notesPending = captions.hasPending();
+      const endPath = `/attendance/sessions/${sessionId}/end${notesPending ? "?defer_lecture_notes=true" : ""}`;
+      await apiFetch(endPath, { method: "PATCH" });
       sessionEndedRef.current = true;
       intentionalExitRef.current = true;
       setCallStatus("ended");
@@ -596,6 +607,7 @@ export default function Classroom({ roomId, courseId, courseName, studentId, stu
   return (
     <div ref={wrapperRef} className="classroom-shell">
       <div className="classroom-session-bar">
+        {isCurrentlyFullscreen && <span className="classroom-meet-name">{brand.meetName}</span>}
         <div className="classroom-status" data-status={callStatus} role="status">
           <span className="classroom-status-dot" aria-hidden="true" />{callLabels[callStatus]}
         </div>
@@ -704,17 +716,33 @@ export default function Classroom({ roomId, courseId, courseName, studentId, stu
           )}
           {captions.canCapture && <>
             <span className="classroom-recording-status" role="status">
-              {captions.status === "draft" ? "Lecture notes draft ready" : captions.status === "starting"
+              {captions.status === "draft" ? "Lecture notes draft ready" : captions.status === "preparing"
+                ? "Opening saved lecture notes…" : captions.status === "transcript"
+                ? "Transcript saved in Lecture notes · too little clear speech to create notes" : captions.status === "starting"
                 ? "Waiting for Jitsi captions…" : captions.status === "waiting"
                   ? "Jitsi has not confirmed transcription. Check the private transcriber."
-                  : `${captions.saved} captions saved`}
+                  : captions.status === "failed" ? `Transcription failed · ${captions.saved} captions saved`
+                    : captions.status === "idle" ? "Note-taker ready" : captions.status === "stopping"
+                      ? "Saving the last captions…" : `${captions.saved} captions saved`}
             </span>
+            {inCall && (captions.latestPreview || captions.latestCaption) && captions.status === "capturing" && <details className="classroom-caption-preview">
+              <summary>Check captured words</summary>
+              {captions.latestPreview && <p><strong>Still being transcribed</strong> · {captions.latestPreview}</p>}
+              {captions.latestCaption && <p><strong>Last finalized caption</strong> · {captions.latestCaption}</p>}
+            </details>}
+            {!inCall && captions.error && <span className="classroom-recording-status" role="alert">{captions.error}</span>}
+            {!inCall && ["draft", "transcript"].includes(captions.status) && <a
+              className="classroom-control"
+              href={`/faculty/courses/${courseId}#lecture-class-${sessionId}`}>Open Lecture Notes</a>}
+            {callStatus === "ended" && captions.status === "prepare-failed" && captions.saved > 0 &&
+              <button type="button" className="classroom-control"
+                onClick={() => captions.prepare().catch(error => captions.setError(error.message))}>Retry preparing notes</button>}
             {callStatus === "joined" && meetingModerator && (captions.status === "capturing" ?
               <button className="classroom-control" type="button" disabled={endingClass}
                 onClick={() => captions.stop(apiRef.current).catch(() => captions.setError("Some captions could not be saved. Retry from this tab."))}>Stop note-taker</button> :
-              <button className="classroom-control" type="button" disabled={endingClass || ["starting", "stopping"].includes(captions.status)}
-                onClick={() => captions.start(apiRef.current)}>Start note-taker</button>)}
-            {["starting", "waiting"].includes(captions.status) && <button className="classroom-control" type="button" disabled={endingClass}
+              <button className="classroom-control" type="button" disabled={endingClass || ["starting", "stopping", "waiting"].includes(captions.status)}
+                onClick={() => captions.start(apiRef.current)}>{captions.status === "failed" ? "Retry note-taker" : "Start note-taker"}</button>)}
+            {captions.status === "waiting" && <button className="classroom-control" type="button" disabled={endingClass}
               onClick={() => captions.stop(apiRef.current).catch(() => captions.setError("Could not save the captions."))}>Cancel note-taker</button>}
             {captions.error && captions.hasPending() && <button className="classroom-control" type="button"
               onClick={captions.retrySave}>Retry saving captions</button>}

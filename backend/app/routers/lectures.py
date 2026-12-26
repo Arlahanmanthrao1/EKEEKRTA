@@ -1,6 +1,7 @@
 """Completed-class transcript review and private local recording intake."""
 from datetime import datetime, timezone
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -22,7 +23,9 @@ from app.models.ai import (AIAuditLog, AIKnowledgeSource, AILectureCaptionCaptur
 from app.models.attendance import ClassSession
 from app.models.training import TrainingBatch
 from app.models.user import User, UserRole
-from app.native_ai.lecture_digest import build_digest
+from app.native_ai.lecture_digest import InsufficientLectureContent, build_digest
+from app.native_ai.lecture_vocabulary import MAX_REPLACEMENTS, adapt_caption_vocabulary, course_vocabulary
+from app.native_ai.technical_speech import load_technical_speech
 from app.native_ai.model_runtime import model_capabilities
 from app.integrations.google_drive import drive_oauth_configured
 from app.integrations.video import live_transcription_configured
@@ -34,6 +37,7 @@ from app.schemas.lecture import (LectureCaptionBatch, LectureCaptionStartIn,
                                  LectureRecordingPreparationOut)
 
 router = APIRouter(prefix="/ai/lectures", tags=["native-ai-lectures"])
+logger = logging.getLogger(__name__)
 MAX_CAPTURE_CHUNKS = 5000
 MAX_CAPTURE_CHARACTERS = 100000
 
@@ -45,6 +49,8 @@ def _lecture_out(item: AILectureContent, manager: bool) -> LectureContentOut:
         summary.pop("candidate_topics", None)
         summary.pop("reviewed_by", None)
         summary.pop("model_provenance", None)
+        summary.pop("vocabulary_adjustments", None)
+        summary.pop("raw_caption_transcript", None)
     return LectureContentOut(id=item.id, course_id=item.course_id, session_id=item.session_id,
                              status=item.status, transcript_source=item.transcript_source,
                              summary=summary, transcript=item.transcript if manager else None,
@@ -71,24 +77,77 @@ def _managed_caption_session(db: Session, user: User, session_id: int):
     return session
 
 
-def _caption_transcript(chunks: list[dict]) -> str:
+def _caption_transcript(chunks: list[dict], adapt_text=None) -> str:
     # Jitsi may finalize short fragments mid-sentence. Join nearby, unfinished
     # fragments so the extractive model has enough text to rank.
     blocks = []
     for chunk in sorted(chunks, key=lambda row: row["elapsed_ms"]):
         elapsed, content = chunk["elapsed_ms"], chunk["text"]
+        speaker = chunk.get("speaker_id")
         if blocks:
-            previous_time, previous_text = blocks[-1]
-            if (elapsed - previous_time < 12_000 and len(previous_text) < 300
+            previous_time, previous_text, previous_speaker = blocks[-1]
+            if (speaker == previous_speaker and elapsed - previous_time < 12_000 and len(previous_text) < 30
                     and not previous_text.endswith((".", "?", "!", "।", "？"))):
-                blocks[-1] = (previous_time, f"{previous_text} {content}")
+                blocks[-1] = (previous_time, f"{previous_text} {content}", speaker)
                 continue
-        blocks.append((elapsed, content))
+        blocks.append((elapsed, content, speaker))
     lines = []
-    for elapsed, content in blocks:
+    for elapsed, content, _ in blocks:
+        if adapt_text is not None:
+            content = adapt_text(content)
         minutes, seconds = divmod(elapsed // 1000, 60)
-        lines.append(f"[{minutes:02d}:{seconds:02d}] Speaker: {content}")
+        prefix = f"[{minutes:02d}:{seconds:02d}] Speaker: "
+        words = content.split()
+        if len(words) > 30 and not re.search(r"[.!?।？]", content):
+            # Vosk may finalize several sentences as one unpunctuated chunk.
+            # Preserve its words and timestamp when exposing shorter excerpts.
+            excerpt_count = (len(words) + 24) // 25
+            excerpt_size = (len(words) + excerpt_count - 1) // excerpt_count
+            for offset in range(0, len(words), excerpt_size):
+                lines.append(prefix + " ".join(words[offset:offset + excerpt_size]))
+        else:
+            lines.append(prefix + content)
     return "\n".join(lines)
+
+
+def _adapt_live_transcript(db: Session, session: ClassSession, capture: AILectureCaptionCapture):
+    # Training batches can share a course. Do not leak glossary context across
+    # batches through course materials whose visibility is not batch-scoped.
+    original = _caption_transcript(capture.chunks)
+    aliases = {}
+    if not session.training_batch_id:
+        sources = db.query(AIKnowledgeSource.content).filter(
+            AIKnowledgeSource.institution_id == capture.institution_id,
+            AIKnowledgeSource.course_id == session.course_id,
+            AIKnowledgeSource.source_type.in_(("syllabus", "faculty_note", "reference")),
+            AIKnowledgeSource.is_published.is_(True),
+            AIKnowledgeSource.archived_at.is_(None),
+        ).order_by(AIKnowledgeSource.id.desc()).limit(30)
+        aliases = course_vocabulary([content[:50_000] for (content,) in sources])
+    technical = None
+    path = settings.native_technical_pronunciations_path.strip()
+    if path:
+        try:
+            technical = load_technical_speech(path)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            logger.warning("The configured technical pronunciation vocabulary could not be loaded")
+    if not aliases and technical is None:
+        return original, {}
+    adjustments = []
+
+    def adapt(content):
+        updated, applied = adapt_caption_vocabulary(content, aliases, MAX_REPLACEMENTS - len(adjustments))
+        adjustments.extend(applied)
+        # Explicitly approved course pronunciations take priority.
+        if technical is not None and not applied:
+            updated, applied = technical.adapt(updated, MAX_REPLACEMENTS - len(adjustments))
+            adjustments.extend(applied)
+        return updated
+
+    transcript = _caption_transcript(capture.chunks, adapt_text=adapt)
+    if not adjustments:
+        return original, {}
+    return transcript, {"raw_caption_transcript": original, "vocabulary_adjustments": adjustments}
 
 
 @router.post("/sessions/{session_id}/live-captions/start")
@@ -148,29 +207,47 @@ def prepare_live_caption_notes(session_id: int, db: Session = Depends(get_db),
     session = _managed_caption_session(db, user, session_id)
     if session.ended_at is None:
         raise HTTPException(409, "End the class before preparing lecture notes")
+    item = prepare_saved_caption_notes(db, session, user)
+    if item is None:
+        raise HTTPException(422, "No finalized captions were saved for this class")
+    db.commit()
+    db.refresh(item)
+    return _lecture_out(item, True)
+
+
+def prepare_saved_caption_notes(db: Session, session: ClassSession, user: User, *, automatic=False):
+    """Prepare once under the caller's course lock, leaving the commit to the caller."""
+    session_id = session.id
     existing = db.query(AILectureContent).filter_by(session_id=session_id, institution_id=tenant(user)).first()
     if existing:
         if existing.transcript_source in {"jitsi_live_captions", "faculty_corrected_jitsi"}:
-            return _lecture_out(existing, True)
+            return existing
+        if automatic:
+            return None
         raise HTTPException(409, "This class already has a transcript or notes. Its current draft was kept.")
     capture = db.get(AILectureCaptionCapture, session_id)
     if not capture or not capture.chunks:
-        raise HTTPException(422, "No finalized captions were saved for this class")
-    transcript = _caption_transcript(capture.chunks)
+        return None
+    transcript, vocabulary = _adapt_live_transcript(db, session, capture)
     try:
         digest = build_digest(transcript)
+    except InsufficientLectureContent:
+        digest = {"method": "transcript_only", "summary": "", "notes": [], "topics": [],
+                  "statement_count": 0, "external_model": False, "review_required": True}
     except ValueError as error:
+        if automatic:
+            # Keep the saved source for recovery if the configured model cannot load.
+            return None
         raise HTTPException(422, f"Saved captions could not produce notes. {error}") from None
+    digest.update(vocabulary)
     item = AILectureContent(institution_id=tenant(user), course_id=session.course_id, session_id=session_id,
-                           submitted_by=user.id, transcript=transcript, transcript_source="jitsi_live_captions",
+                           submitted_by=capture.started_by, transcript=transcript, transcript_source="jitsi_live_captions",
                            summary=digest, status="draft")
     db.add(item)
     db.flush()
     _audit(db, user, "lecture_caption_draft_prepared", item)
     db.delete(capture)
-    db.commit()
-    db.refresh(item)
-    return _lecture_out(item, True)
+    return item
 
 
 @router.delete("/sessions/{session_id}/live-captions", status_code=204)
@@ -460,22 +537,21 @@ def remove_recording(recording_id: int, db: Session = Depends(get_db),
 @router.post("/sessions/{session_id}/transcript", response_model=LectureContentOut, status_code=201)
 def submit_transcript(session_id: int, payload: LectureTranscriptIn, db: Session = Depends(get_db),
                       user: User = Depends(get_current_user)):
-    session = db.get(ClassSession, session_id)
-    if not session:
-        raise HTTPException(404, "Class session not found")
-    course = _manager(db, user, session.course_id)
+    session = _managed_caption_session(db, user, session_id)
     if session.ended_at is None:
         raise HTTPException(409, "End the class before preparing lecture notes")
+    item = db.query(AILectureContent).filter(AILectureContent.session_id == session_id,
+                                             AILectureContent.institution_id == tenant(user)).first()
+    if item and item.status == "published":
+        raise HTTPException(409, "Unpublish the current lecture notes before replacing the transcript")
+    if item is None and len(payload.transcript) < 180:
+        raise HTTPException(422, "Enter at least 180 characters for a new lecture transcript")
     if re.search(r"\b(password|private key|api[_ -]?token|secret key)\b", payload.transcript, re.I):
         raise HTTPException(422, "Remove passwords, private keys and API tokens from the transcript")
     try:
         digest = build_digest(payload.transcript)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    item = db.query(AILectureContent).filter(AILectureContent.session_id == session_id,
-                                             AILectureContent.institution_id == tenant(user)).first()
-    if item and item.status == "published":
-        raise HTTPException(409, "Unpublish the current lecture notes before replacing the transcript")
     if item:
         provenance = item.summary.get("model_provenance") if isinstance(item.summary, dict) else None
         item.transcript = payload.transcript
@@ -484,10 +560,12 @@ def submit_transcript(session_id: int, payload: LectureTranscriptIn, db: Session
             digest["model_provenance"] = {**(provenance or {}), "corrected_by_faculty": True}
         elif item.transcript_source == "jitsi_live_captions":
             item.transcript_source = "faculty_corrected_jitsi"
+        if item.summary.get("raw_caption_transcript"):
+            digest["raw_caption_transcript"] = item.summary["raw_caption_transcript"]
         item.summary = digest
         item.status = "draft"
     else:
-        item = AILectureContent(institution_id=tenant(user), course_id=course.id,
+        item = AILectureContent(institution_id=tenant(user), course_id=session.course_id,
                                 session_id=session.id, submitted_by=user.id,
                                 transcript=payload.transcript, transcript_source="faculty_text",
                                 summary=digest, status="draft")
@@ -519,6 +597,8 @@ def review_lecture(lecture_id: int, payload: LectureReviewIn,
     _manager(db, user, item.course_id)
     if item.status == "published":
         raise HTTPException(409, "Unpublish the lecture notes before changing the review")
+    if item.transcript_source == "jitsi_live_captions" and not payload.transcript_checked:
+        raise HTTPException(422, "Check the captured transcript against what was taught before approving these notes")
     candidate_notes = item.summary.get("candidate_notes") or item.summary.get("notes") or []
     candidate_topics = item.summary.get("candidate_topics") or item.summary.get("topics") or []
     allowed = {note["statement_number"] for note in candidate_notes}

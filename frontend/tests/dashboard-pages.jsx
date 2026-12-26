@@ -14,6 +14,7 @@ import GoogleSignIn, { loadGoogleIdentity } from '../src/components/GoogleSignIn
 import { AuthProvider } from '../src/context/AuthContext';
 import { ThemeProvider } from '../src/context/ThemeContext';
 import InstitutionRegistration from '../src/pages/InstitutionRegistration';
+import { SetupGuide, setupTasks } from '../src/pages/InstitutionOnboarding';
 import AccountRegistrationForm from '../src/components/dashboard/AccountRegistrationForm';
 import AccountEditor from '../src/components/dashboard/AccountEditor';
 import ERPIntegration, { ERPUserImportPreview } from '../src/components/dashboard/ERPIntegration';
@@ -200,17 +201,32 @@ assert.ok(programmingBuilder.includes('Python 3') && programmingBuilder.includes
 console.log('PASS programming-assessment route, navigation and faculty builder rendering');
 console.log(`PASS ${count} page URLs, sidebar links, active state, headings, and role-specific route matching`);
 const onboarding = renderToStaticMarkup(<StaticRouter location="/register-institution"><InstitutionRegistration /></StaticRouter>);
-for (const text of ['Institution type', 'University', 'Training institution', 'without ERP integration']) assert.ok(onboarding.includes(text));
-for (const text of ['Institution details', 'Administrator profile', 'Official institution email', 'Logo', 'Get DNS verification record', 'Verify DNS and submit for review']) {
+for (const text of ['Institution type', 'University', 'Training institution', 'trainer and learner accounts']) assert.ok(onboarding.includes(text));
+for (const text of ['Institution details', 'Feature preferences', 'Administrator profile', 'Official institution email', 'Logo', 'Check an existing application', 'Continue']) {
   assert.ok(onboarding.toLowerCase().includes(text.toLowerCase()), text);
 }
-assert.ok(onboarding.includes('minLength="12"'));
+assert.ok(onboarding.includes('aria-current="step"'));
+assert.ok(!onboarding.includes('type="password"'));
 assert.ok(onboarding.includes('href="/login"'));
 assert.ok(onboarding.includes('Verify domain ownership'));
 assert.ok(onboarding.includes('type="file"'));
 assert.ok(onboarding.includes('accept="image/png,image/jpeg,image/webp"'));
 assert.ok(onboarding.includes('Choose logo image'));
 assert.ok(onboarding.includes('Or use a hosted HTTPS logo URL'));
+const statusPage = renderToStaticMarkup(<StaticRouter location="/register-institution?view=status"><InstitutionRegistration /></StaticRouter>);
+assert.ok(statusPage.includes('Check application status') && statusPage.includes('Application receipt'));
+for (const type of ['university', 'training_institution']) assert.ok(isDashboardPage('admin', 'onboarding', type));
+for (const role of ['hod', 'faculty', 'student', 'platform_admin']) assert.equal(isDashboardPage(role, 'onboarding'), false);
+assert.ok(setupTasks({}, false).some(([key]) => key === 'course'));
+assert.ok(!setupTasks({}, true).some(([key]) => key === 'course'));
+assert.equal(setupTasks({ setup_batch_id: 17 }, true).find(([key]) => key === 'enrollment')[4], '/admin/training-batches/17');
+const guideFixture = { login_address: { configured: false, url: 'https://ekeekrta.example.org/login' }, requested_features: [], department: true };
+for (const training of [false, true]) {
+  const guide = renderToStaticMarkup(<StaticRouter><SetupGuide data={guideFixture} training={training} refresh={() => {}} /></StaticRouter>);
+  assert.ok(guide.includes(training ? '1 of 7 core steps complete' : '1 of 5 core steps complete'));
+  assert.equal(guide.includes('Set batch certificate rules'), training);
+  assert.equal(guide.includes('Open ERP integration'), !training);
+}
 for (const accountType of ['student', 'faculty', 'hod']) {
   const html = renderToStaticMarkup(<AccountRegistrationForm accountType={accountType} departments={[{id: 1, name: 'Isolated test department'}]} onCreated={() => {}} />);
   assert.ok(html.includes('<select') && html.includes('Isolated test department'));
@@ -265,9 +281,9 @@ const contentPanel = renderToStaticMarkup(<FacultyContentDraftPanel courses={[{i
 for (const text of ['Lesson-note content studio', 'Faculty lesson notes', 'Generate review draft', 'Quiz with answer key', 'CS401 · Cloud Computing']) assert.ok(contentPanel.includes(text));
 assert.ok(contentPanel.includes('minLength="80"') && contentPanel.includes('maxLength="12000"'));
 const knowledgeFaculty = renderToStaticMarkup(<CourseKnowledgePanel role="faculty" courses={[{id:1,code:'CS401',name:'Cloud Computing'}]} />);
-for (const text of ['Course knowledge assistant', 'Approved course text', 'Add approved source', 'Find a cited answer', 'CS401 · Cloud Computing']) assert.ok(knowledgeFaculty.includes(text));
+for (const text of ['Course knowledge assistant', 'Approved course text', 'Add approved source', 'Find related passages', 'CS401 · Cloud Computing']) assert.ok(knowledgeFaculty.includes(text));
 const knowledgeStudent = renderToStaticMarkup(<CourseKnowledgePanel role="student" courses={[{id:1,code:'CS401',name:'Cloud Computing'}]} />);
-assert.ok(knowledgeStudent.includes('Find a cited answer'));
+assert.ok(knowledgeStudent.includes('Find related passages'));
 assert.ok(!knowledgeStudent.includes('Add approved source'));
 const facultyLecture = renderToStaticMarkup(<LectureNotesPanel courseId={1} sessions={[{id:4,ended_at:'2026-09-15T10:00:00Z'}]} manager />);
 for (const text of ['Lecture summaries', 'Verified lecture transcript', 'Prepare review draft', 'Automatic capture requires the private self-hosted Jitsi/Jibri worker', 'Private class recordings', 'institution-reviewed EKEEKRTA model executable']) assert.ok(facultyLecture.includes(text), text);
