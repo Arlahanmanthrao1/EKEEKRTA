@@ -26,7 +26,8 @@ operator_only = require_roles(UserRole.platform_admin)
 
 
 def _can_activate(db: Session, institution: Institution) -> bool:
-    if institution.ownership_verified_at or institution.status == InstitutionStatus.active.value:
+    if (institution.institution_type == InstitutionType.training_institution.value
+            or institution.ownership_verified_at or institution.status == InstitutionStatus.active.value):
         return True
     if institution.status == InstitutionStatus.pending.value:
         return False
@@ -140,8 +141,14 @@ def update_institution_status(
         raise HTTPException(404, "Institution not found")
     if payload.status in {InstitutionStatus.suspended.value, InstitutionStatus.rejected.value} and not payload.reason:
         raise HTTPException(422, "Give a reason before suspending or rejecting an institution")
-    if payload.status == InstitutionStatus.active.value and not _can_activate(db, institution):
-        raise HTTPException(409, "A verified DNS record is required before approval. Ask the institution to verify its pending application.")
+    if payload.status == InstitutionStatus.active.value:
+        if not _can_activate(db, institution):
+            raise HTTPException(409, "A verified DNS record is required before approval. Ask the institution to verify its pending application.")
+        if (institution.status == InstitutionStatus.pending.value
+                and institution.institution_type == InstitutionType.training_institution.value
+                and not institution.ownership_verified_at
+                and len((payload.reason or "").strip()) < 5):
+            raise HTTPException(422, "Record how you confirmed the training institution and administrator before approving.")
 
     previous_status = institution.status
     institution.status = payload.status

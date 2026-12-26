@@ -1,16 +1,16 @@
 # Institution onboarding and access
 
-The public portal is <https://ekeekrta.vercel.app/login>. Institution onboarding requires DNS ownership verification and EKEEKRTA operator approval. Custom institution login addresses require a separate domain setup.
+The public portal is <https://ekeekrta.in/login>. Universities verify DNS ownership before applying. Training institutions apply directly for operator review. Both require EKEEKRTA operator approval. Custom institution login addresses require a separate domain setup.
 
 ## Workflow
 
 1. On the login page, choose **Register your institution**.
 2. Choose **University** or **Training institution** and enter the institution name and its official email. Add a logo and address if available. On the next screen, select the optional features you’d like help setting up.
 3. Create its first administrator with an email on the same domain and a password of at least 12 characters.
-4. Click **Get DNS verification record** and send its name and value to your institution’s DNS administrator. In the DNS dashboard add a **TXT** record with the displayed value. Providers that append the domain automatically usually expect the relative name `_ekeekrta-verification`.
-5. Click **Verify DNS and submit for review** once the TXT record is visible publicly. This tab remembers the application details and the DNS record for up to 24 hours while the original challenge remains valid. Re-enter the password after reloading. If the challenge expires, generate a replacement and ask your DNS administrator to publish the new value.
+4. Training institutions select **Submit for review**. Universities click **Get DNS verification record** and send its name and value to your institution’s DNS administrator. In the DNS dashboard add a **TXT** record with the displayed value. Providers that append the domain automatically usually expect the relative name `_ekeekrta-verification`.
+5. For universities, click **Verify DNS and submit for review** once the TXT record is visible publicly. This tab remembers the application details and the DNS record for up to 24 hours while the original challenge remains valid. Re-enter the password after reloading. If the challenge expires, generate a replacement and ask your DNS administrator to publish the new value.
 6. Keep the application receipt private and save it if you need to return in another browser. On the main login page, choose **Check institution application**. The receipt expires after 30 days and grants access to the application status only.
-7. An EKEEKRTA operator checks the request and the administrator’s authorization to represent the institution. Once approved, the administrator can sign in and open **Setup guide** from the dashboard.
+7. An EKEEKRTA operator checks the request and the administrator’s authorization to represent the institution. For training applicants without DNS verification, the operator must record the independent evidence used before approving. Once approved, the administrator can sign in and open **Setup guide** from the dashboard.
 8. Complete the core tasks for your institution type. Universities create a department and provision accounts, then have a faculty member create the first course and confirm a student has enrolled. Training institutions create a domain, program and batch, assign a trainer, enroll learners, and publish a lesson. The guide measures progress from saved records.
 9. Use **Users → Edit account** to correct account details and **Institution profile** to update contact details and the logo. The optional guide includes a custom login address, CSV account setup, and university ERP or training certificate setup.
 

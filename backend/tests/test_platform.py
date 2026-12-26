@@ -80,15 +80,13 @@ class PlatformOperationsTest(unittest.TestCase):
         self.assertEqual(beta["requested_feature_labels"], ["Batch completion certificates"])
         self.assertNotIn("password", listing.text.lower())
 
-        self.assertFalse(beta["can_activate"])
-        unverified = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
-                                       json={"status": "active", "reason": "Pending DNS proof"})
-        self.assertEqual(unverified.status_code, 409)
-        self.db.get(Institution, 2).ownership_verified_at = datetime.now(timezone.utc)
-        self.db.commit()
-
+        self.assertTrue(beta["can_activate"])
+        self.assertIsNone(beta["ownership_verified_at"])
+        missing_note = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
+                                        json={"status": "active"})
+        self.assertEqual(missing_note.status_code, 422)
         approval = self.client.patch("/platform/institutions/2/status", headers=self.headers(1),
-                                     json={"status": "active", "reason": "Registration verified"})
+                                     json={"status": "active", "reason": "Confirmed organization and administrator by phone"})
         self.assertEqual(approval.status_code, 200, approval.text)
         self.assertEqual(approval.json()["requested_features"], ["batch_certificates"])
         self.assertEqual(self.client.get("/auth/me", headers=self.headers(3)).status_code, 200)
@@ -103,6 +101,14 @@ class PlatformOperationsTest(unittest.TestCase):
         self.assertEqual(audit.status_code, 200)
         self.assertEqual(len(audit.json()), 2)
         self.assertEqual(self.db.query(PlatformAuditLog).count(), 2)
+
+    def test_pending_university_cannot_be_approved_without_dns(self):
+        university = self.db.get(Institution, 1)
+        university.status = InstitutionStatus.pending.value
+        self.db.commit()
+        denied = self.client.patch("/platform/institutions/1/status", headers=self.headers(1),
+                                   json={"status": "active", "reason": "Manual review"})
+        self.assertEqual(denied.status_code, 409)
 
     def test_restriction_requires_reason_and_summary_is_aggregate_only(self):
         denied = self.client.patch("/platform/institutions/1/status", headers=self.headers(1),

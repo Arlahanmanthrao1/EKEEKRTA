@@ -76,8 +76,10 @@ def registration_result(user: User) -> InstitutionRegistrationOut:
     return InstitutionRegistrationOut(**UserOut.model_validate(user).model_dump(), application_receipt=receipt)
 
 
-def verification_timestamp(institution: Institution) -> str:
+def verification_timestamp(institution: Institution) -> str | None:
     value = institution.ownership_verified_at
+    if value is None:
+        return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat()
@@ -99,7 +101,7 @@ def registration_challenge(payload: OwnershipChallengeRequest, request: Request,
 @router.post("/register", response_model=InstitutionRegistrationOut, status_code=201)
 def register_institution(payload: InstitutionRegistration, request: Request, response: Response,
                          db: Session = Depends(get_db)):
-    """Create a pending institution only after the applicant proves DNS control."""
+    """Create a pending application. Universities must first prove DNS control."""
     if request_login_host(request):
         raise HTTPException(403, "Register new institutions from the main EKEEKRTA site")
     response.headers["Cache-Control"] = "no-store"
@@ -111,10 +113,12 @@ def register_institution(payload: InstitutionRegistration, request: Request, res
         raise HTTPException(422, "Administrator password must contain at least 12 characters")
     if admin.department:
         raise HTTPException(422, "Create departments after institution registration")
-    if not payload.ownership_challenge:
-        raise HTTPException(422, "Request a domain verification record before submitting your registration")
-    verify_ownership_challenge(institution_email, admin.email, payload.ownership_challenge)
-    verified_at = datetime.now(timezone.utc)
+    verified_at = None
+    if profile.institution_type == InstitutionType.university:
+        if not payload.ownership_challenge:
+            raise HTTPException(422, "Request a domain verification record before submitting your registration")
+        verify_ownership_challenge(institution_email, admin.email, payload.ownership_challenge)
+        verified_at = datetime.now(timezone.utc)
     existing = db.query(Institution).filter(Institution.email_domain == domain).with_for_update().first()
     if existing:
         if existing.status == InstitutionStatus.pending.value:
@@ -123,12 +127,11 @@ def register_institution(payload: InstitutionRegistration, request: Request, res
             ).first()
             if (applicant and (existing.email or "").lower() == institution_email
                     and verify_password(admin.password, applicant.hashed_password)):
-                # A verified pending submission can be retried after a lost response.
-                # Only a pre-verification application can have its selections updated.
-                if existing.ownership_verified_at is None:
+                if existing.institution_type != profile.institution_type.value:
+                    raise HTTPException(409, "Select the institution type used in your original application")
+                # Upgrade only legacy universities that still lack DNS verification.
+                if existing.ownership_verified_at is None and verified_at is not None:
                     if requested_features is not None:
-                        if existing.institution_type != profile.institution_type.value:
-                            raise HTTPException(422, "Select the institution type used in your original application")
                         existing.requested_features = requested_features
                     existing.ownership_verified_at = verified_at
                     db.commit()
@@ -169,10 +172,13 @@ def application_status(payload: ApplicationStatusRequest, request: Request, resp
         raise invalid
     applicant = db.query(User).filter_by(id=claims["applicant_id"], institution_id=claims["institution_id"],
                                          role=UserRole.admin).first()
-    if not applicant or not applicant.institution or applicant.institution.ownership_verified_at is None:
+    if not applicant or not applicant.institution:
         raise invalid
-    if (claims.get("domain") != applicant.institution.email_domain
-            or claims.get("verified_at") != verification_timestamp(applicant.institution)):
+    institution = applicant.institution
+    verified_at = verification_timestamp(institution)
+    if (claims.get("domain") != institution.email_domain or "verified_at" not in claims
+            or claims["verified_at"] != verified_at
+            or (verified_at is None and institution.institution_type != InstitutionType.training_institution.value)):
         raise invalid
     response.headers["Cache-Control"] = "no-store"
     return ApplicationStatus(institution_name=applicant.institution.name, status=applicant.institution.status)

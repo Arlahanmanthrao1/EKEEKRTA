@@ -80,7 +80,7 @@ export default function TrainingBatchesPage() {
       <StatCard icon="courses" label="Batches" value={analytics.batch_count} detail={`${analytics.statuses.active || 0} active`} />
       <StatCard icon="users" label="Unique learners" value={analytics.unique_learners} tone="mint" detail={`${analytics.capacity_utilization}% capacity used`} />
       <StatCard icon="chart" label="Average progress" value={`${analytics.average_progress}%`} tone="purple" detail={analytics.average_attendance === null ? "No meeting attendance yet" : `${analytics.average_attendance}% attendance`} />
-      <StatCard icon="check" label="Certificate ready" value={analytics.eligible_certificates} tone="amber" detail={`${analytics.completion_percent}% marked complete`} />
+      <StatCard icon="check" label="Certificate ready" value={analytics.eligible_certificates} tone="amber" detail="Learners who met certificate requirements" />
     </div>}
 
     <div className={`training-batches-layout ${manager ? "with-builder" : ""}`}>

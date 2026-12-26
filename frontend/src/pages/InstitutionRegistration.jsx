@@ -8,12 +8,12 @@ import "../styles/onboarding.css";
 const MAX_LOGO_SOURCE_BYTES = 5 * 1024 * 1024;
 const MAX_STORED_LOGO_LENGTH = 1950;
 const LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const STEPS = ["Institution details", "Feature preferences", "Administrator profile", "Verify domain ownership"];
+const UNIVERSITY_STEPS = ["Institution details", "Feature preferences", "Administrator profile", "Verify domain ownership"];
 const DRAFT_KEY = "ekeekrta-institution-registration";
 const RECEIPT_KEY = "ekeekrta-institution-receipt";
 const EMPTY_FORM = { institution_type: "", name: "", email: "", logo_url: "", address: "", adminName: "", adminEmail: "", password: "", confirm: "" };
 const STATUS_MESSAGES = {
-  pending: ["Awaiting review", "Your domain has been verified. The EKEEKRTA team will review your application before your administrator can sign in."],
+  pending: ["Awaiting review", "The EKEEKRTA team will review your application before your administrator can sign in."],
   active: ["Approved", "Sign in with the administrator account you created to open your institution’s setup guide."],
   rejected: ["Application declined", "Contact the EKEEKRTA team for help with your application."],
   suspended: ["Access suspended", "Contact the EKEEKRTA team to ask about restoring access."],
@@ -134,6 +134,8 @@ export default function InstitutionRegistration() {
   usePageTitle(checkingStatus ? "Institution application status" : "Register your institution");
   const [draft] = useState(() => readSession(DRAFT_KEY));
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, ...draft?.profile, password: "", confirm: "" }));
+  const requiresDns = form.institution_type !== "training_institution";
+  const steps = requiresDns ? UNIVERSITY_STEPS : UNIVERSITY_STEPS.slice(0, 3);
   const [step, setStep] = useState(() => Math.min(2, Math.max(0, Number(draft?.step) || 0)));
   const heading = useRef(null);
   const focusNext = useRef(false);
@@ -253,16 +255,16 @@ export default function InstitutionRegistration() {
       if (new TextEncoder().encode(form.password).length > 72) return setError("Choose a password within 72 UTF-8 bytes.");
       if (form.password !== form.confirm) return setError("Passwords do not match.");
     }
-    if (step < STEPS.length - 1) return changeStep(step + 1);
+    if (step < steps.length - 1) return changeStep(step + 1);
     if (form.password !== form.confirm) return setError("Passwords do not match.");
-    if (!ownership) return setError("Get your DNS verification record before submitting.");
-    if (ownership.expiresAt <= Date.now()) return setError("Your DNS verification record has expired. Generate a new record.");
+    if (requiresDns && !ownership) return setError("Get your DNS verification record before submitting.");
+    if (requiresDns && ownership.expiresAt <= Date.now()) return setError("Your DNS verification record has expired. Generate a new record.");
     setBusy(true);
     try {
       const account = await apiFetch("/institutions/register", { method: "POST", body: JSON.stringify({
         institution: { institution_type: form.institution_type, name: form.name, email: form.email, logo_url: form.logo_url || null, address: form.address || null },
         administrator: { name: form.adminName, email: form.adminEmail, password: form.password },
-        ownership_challenge: ownership.challenge,
+        ...(requiresDns ? { ownership_challenge: ownership.challenge } : {}),
         ...(catalog ? { requested_features: requested } : {}),
       }) });
       const result = { receipt: account.application_receipt, institution_name: account.institution.name, status: account.institution.status };
@@ -285,10 +287,10 @@ export default function InstitutionRegistration() {
       {checkingStatus ? <ApplicationStatus application={application} onChecked={setApplication} /> : <>
         <div className="onboarding-intro"><p>Create your institution profile and its first administrator account.</p>
           <Link to="/register-institution?view=status">Check an existing application</Link></div>
-        <ol className="registration-steps" aria-label="Registration steps">{STEPS.map((label, index) =>
+        <ol className="registration-steps" aria-label="Registration steps">{steps.map((label, index) =>
           <li key={label} aria-current={index === step ? "step" : undefined} className={index < step ? "complete" : ""}><span>{index < step ? "✓" : index + 1}</span>{label}</li>)}</ol>
         <form className="form-grid" onSubmit={submit}>
-          <h2 className="wide" ref={heading} tabIndex={-1}>{STEPS[step]}</h2>
+          <h2 className="wide" ref={heading} tabIndex={-1}>{steps[step]}</h2>
           {step === 0 && <>
           <fieldset className="wide institution-type-fieldset">
             <legend>Institution type</legend>
@@ -372,7 +374,7 @@ export default function InstitutionRegistration() {
           {error && <p className="error-banner wide" role="alert">{error}</p>}
           <div className="wide onboarding-actions">
             {step > 0 && <button type="button" className="btn btn-soft" disabled={busy || challengeBusy} onClick={() => changeStep(step - 1)}>Back</button>}
-            <button className="btn btn-primary" disabled={busy || logoBusy || challengeBusy || (step === 3 && !ownership)}>{busy ? "Checking DNS and submitting…" : step === 3 ? "Verify DNS and submit for review" : "Continue"}</button>
+            <button className="btn btn-primary" disabled={busy || logoBusy || challengeBusy || (step === 3 && !ownership)}>{busy ? "Submitting…" : step === 3 ? "Verify DNS and submit for review" : step === steps.length - 1 ? "Submit for review" : "Continue"}</button>
           </div>
         </form>
       </>}
