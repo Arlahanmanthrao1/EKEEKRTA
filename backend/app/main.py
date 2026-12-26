@@ -14,7 +14,7 @@ from app.database import Base, engine, ensure_schema_compatibility
 import app.models  # noqa: F401 - imports every model so Base knows about all tables
 from app.routers import auth, users, courses, attendance, assignments, quiz, materials, institutions, calendar, schedule, programming, erp, ai, lectures, google_drive, platform, training, data_exchange
 from app.core.institution_domains import configured_login_origins
-from app.routers import course_integrations
+from app.routers import course_integrations, meeting_provider
 
 # Existing databases require the reviewed migration before this release can start.
 # Never silently invent an institution or recreate populated tables.
@@ -57,6 +57,7 @@ app.include_router(platform.router)
 app.include_router(training.router)
 app.include_router(data_exchange.router)
 app.include_router(course_integrations.router)
+app.include_router(meeting_provider.router)
 
 
 @app.get("/")

@@ -88,7 +88,7 @@ export default function CourseIntegrations() {
     <p className="feature-intro">Open external meetings, assignments and quizzes shared with your {training ? "programs" : "courses"}. Activity and results stay with the external service.</p>
     {error && <div className="error-banner" role="alert">{error} {links === null && <button type="button" className="btn-text" onClick={() => setReload(value => value + 1)}>Retry</button>}</div>}
     {notice && <p className="success-banner" role="status">{notice}</p>}
-    {manage && <MeetingPlatforms />}
+    {manage && <MeetingPlatforms training={training} canConnect={user.role === (training ? "admin" : "faculty")} />}
     <div className="integrations-layout">
       <section className="card panel-card">
         <div className="section-title-row feature-flex"><h2>Shared links</h2>

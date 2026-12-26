@@ -1,5 +1,6 @@
 from app.models.user import User, UserRole
 from app.models.google_identity import GoogleIdentity
+from app.models.meeting_provider import MeetingOAuthState, MeetingProviderConnection
 from app.models.google_drive import GoogleDriveConnection, GoogleDriveOAuthState
 from app.models.password_reset import PasswordResetToken
 from app.models.institution import Institution, InstitutionStatus, Department

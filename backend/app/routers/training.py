@@ -23,6 +23,7 @@ from app.models.course import Course, Enrollment
 from app.models.institution import InstitutionType
 from app.models.quiz import Quiz, QuizAttempt
 from app.models.scheduled_class import ScheduledClass
+from app.routers.schedule import plan_data
 from app.models.training import (TrainingBatch, TrainingBatchEnrollment, TrainingCertificate,
                                  TrainingLesson, TrainingLessonCompletion, TrainingModule)
 from app.models.user import User, UserRole
@@ -525,12 +526,7 @@ def batch_classes(batch_id: int, db: Session = Depends(get_db), user: User = Dep
                 continue
     return {
         "recording_upload_available": not os.getenv("VERCEL") and user.role in (UserRole.admin, UserRole.faculty),
-        "scheduled": [{"id": row.id, "title": row.title, "starts_at": row.starts_at,
-                       "session_id": row.session_id,
-                       "status": "cancelled" if row.cancelled_at else
-                                 "ended" if row.session and row.session.ended_at else
-                                 "live" if row.session_id else "scheduled"}
-                      for row in plans],
+        "scheduled": [plan_data(row) for row in plans],
         "sessions": [{"id": row.id, "course_id": row.course_id,
                       "training_batch_id": row.training_batch_id,
                       "scheduled_at": row.scheduled_at, "ended_at": row.ended_at,

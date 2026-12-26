@@ -4,10 +4,13 @@ import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../api/client";
 import DashboardShell, { EmptyState } from "../components/dashboard/DashboardShell";
 import "../styles/dashboard.css";
+import { ExternalMeetingLink, MeetingProviderFields } from "./MeetingPlatforms";
 import "../styles/schedule.css";
 
+export const meetingDefaults = { provider: "ekeekrta", duration_minutes: 60 };
+
 export function ScheduleForm({ courses, fixedCourse, onSubmit, busy }) {
-  const [form, setForm] = useState({ course_id: fixedCourse?.id || "", title: "", starts_at: "" });
+  const [form, setForm] = useState({ course_id: fixedCourse?.id || "", title: "", starts_at: "", ...meetingDefaults });
   const [error, setError] = useState("");
   const submitting = useRef(false);
   async function submit(event) {
@@ -19,7 +22,7 @@ export function ScheduleForm({ courses, fixedCourse, onSubmit, busy }) {
       const startsAt = new Date(form.starts_at);
       if (!Number.isFinite(startsAt.getTime()) || startsAt <= new Date()) throw new Error("Choose a future date and time.");
       await onSubmit({ ...form, course_id: Number(form.course_id), starts_at: startsAt.toISOString() });
-      setForm({ course_id: fixedCourse?.id || "", title: "", starts_at: "" });
+      setForm({ course_id: fixedCourse?.id || "", title: "", starts_at: "", ...meetingDefaults });
     } catch (error) { setError(error.message); }
     finally { submitting.current = false; }
   }
@@ -34,7 +37,8 @@ export function ScheduleForm({ courses, fixedCourse, onSubmit, busy }) {
       <label className="field-label">Date and time<input className="field" type="datetime-local" required value={form.starts_at} onChange={e => setForm({ ...form, starts_at: e.target.value })} disabled={busy} />
         <small>Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}. Students see the time in their local time zone.</small>
       </label>
-      <p className="footnote">Students can join only after you select Start class. Scheduling does not mark attendance.</p>
+      <MeetingProviderFields form={form} setForm={setForm} busy={busy} />
+      {form.provider === "ekeekrta" && <p className="footnote">Learners can join after you select Start class.</p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
       <button className="btn btn-primary" disabled={busy || !courses.length}>{busy ? "Saving…" : "Schedule class"}</button>
     </form>
@@ -50,10 +54,11 @@ export function ScheduledClassList({ plans, busy, onStart, onCancel }) {
       <div><span className="section-eyebrow">{plan.status === "live" ? "Live" : "Scheduled"}</span><h3>{plan.title}</h3><p>{plan.course_code} · {plan.course_name}</p><time dateTime={plan.starts_at}>{new Date(plan.starts_at).toLocaleString()}</time>
         {plan.status === "scheduled" && new Date(plan.starts_at) < new Date() && <p className="footnote">Scheduled time has passed. Start when ready or cancel this plan.</p>}
       </div>
-      <div className="schedule-actions"><button className="btn btn-primary" disabled={busy} onClick={() => onStart(plan)}>{plan.status === "live" ? "Rejoin class" : "Start class"}</button>
+      <div className="schedule-actions">{plan.meeting_url ? <ExternalMeetingLink plan={plan} /> :
+        <button className="btn btn-primary" disabled={busy} onClick={() => onStart(plan)}>{plan.status === "live" ? "Rejoin class" : "Start class"}</button>}
         {plan.status === "scheduled" && <button className="btn btn-soft" disabled={busy} onClick={() => setConfirm(plan.id)}>Cancel schedule</button>}
       </div>
-      {confirm === plan.id && <div className="schedule-confirm"><p>Cancel “{plan.title}”? It will be marked cancelled in calendars.</p><button className="btn btn-soft" disabled={busy} onClick={async () => { if (await onCancel(plan)) setConfirm(null); }}>Yes, cancel class</button><button className="btn btn-soft" disabled={busy} onClick={() => setConfirm(null)}>Keep class</button></div>}
+      {confirm === plan.id && <div className="schedule-confirm"><p>Cancel “{plan.title}”? It will be marked cancelled in Ekeekrta calendars.{plan.meeting_url && " The meeting remains in the provider account."}</p><button className="btn btn-soft" disabled={busy} onClick={async () => { if (await onCancel(plan)) setConfirm(null); }}>Yes, cancel class</button><button className="btn btn-soft" disabled={busy} onClick={() => setConfirm(null)}>Keep class</button></div>}
     </li>)}</ul>
   </section>;
 }

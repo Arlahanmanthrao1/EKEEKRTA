@@ -23,6 +23,13 @@ class Settings(BaseSettings):
     # Trainers authorize their own Google Drive account. Refresh tokens remain
     # encrypted on the backend; the browser only receives short-lived tokens
     # for Google's folder picker.
+    meeting_google_client_id: str = ""
+    meeting_google_client_secret: SecretStr = SecretStr("")
+    meeting_google_redirect_uri: str = ""
+    meeting_zoom_client_id: str = ""
+    meeting_zoom_client_secret: SecretStr = SecretStr("")
+    meeting_zoom_redirect_uri: str = ""
+
     google_drive_oauth_client_id: str = ""
     google_drive_oauth_client_secret: SecretStr = SecretStr("")
     google_drive_oauth_redirect_uri: str = "http://127.0.0.1:8000/integrations/google-drive/callback"

@@ -4,6 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.meeting_provider import MeetingOAuthState, MeetingProviderConnection
 from app.models.user import User, UserRole
 from app.models.ai import (AIAction, AIAuditLog, AIKnowledgeSource, AILectureCaptionCapture, AILectureContent,
                            AILecturePreparationJob, AILectureRecording, AITrainingExample)
@@ -131,6 +132,8 @@ def delete_account(user_id: int, db: Session = Depends(get_db),
     db.query(GoogleIdentity).filter(GoogleIdentity.user_id == account.id).delete(synchronize_session=False)
     db.query(PasswordResetToken).filter(PasswordResetToken.user_id == account.id).delete(synchronize_session=False)
     db.query(DataExchangeProfile).filter(DataExchangeProfile.owner_id == account.id).delete(synchronize_session=False)
+    for model in (MeetingOAuthState, MeetingProviderConnection):
+        db.query(model).filter(model.user_id == account.id).delete(synchronize_session=False)
     db.delete(account)
     db.commit()
 

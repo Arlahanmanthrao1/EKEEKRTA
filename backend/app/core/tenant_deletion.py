@@ -29,6 +29,7 @@ from app.models.course import Course, Enrollment
 from app.models.data_exchange import DataExchangeProfile
 from app.models.course_integration import CourseIntegration
 from app.models.erp import ERPIntegration, ERPSyncEvent
+from app.models.meeting_provider import InstitutionMeetingProviderConnection, MeetingOAuthState, MeetingProviderConnection
 from app.models.google_drive import GoogleDriveConnection, GoogleDriveOAuthState
 from app.models.google_identity import GoogleIdentity
 from app.models.institution import Department, Institution
@@ -86,6 +87,8 @@ def delete_institution_records(db: Session, institution: Institution) -> dict:
     db.query(AITrainingExample).filter(AITrainingExample.institution_id == institution_id).delete(synchronize_session=False)
     db.query(AIAction).filter(AIAction.institution_id == institution_id).delete(synchronize_session=False)
 
+    for model in (MeetingOAuthState, MeetingProviderConnection, InstitutionMeetingProviderConnection):
+        db.query(model).filter(model.institution_id == institution_id).delete(synchronize_session=False)
     db.query(GoogleDriveOAuthState).filter(GoogleDriveOAuthState.institution_id == institution_id).delete(synchronize_session=False)
     db.query(GoogleDriveConnection).filter(GoogleDriveConnection.institution_id == institution_id).delete(synchronize_session=False)
     db.query(ERPSyncEvent).filter(ERPSyncEvent.institution_id == institution_id).delete(synchronize_session=False)

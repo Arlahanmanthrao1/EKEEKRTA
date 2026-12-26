@@ -14,6 +14,8 @@ from app.models.attendance import ClassSession
 from app.models.scheduled_class import ScheduledClass
 from app.models.course import Course
 from app.models.user import UserRole
+from app.models.institution import InstitutionType
+from app.models.training import TrainingBatch, TrainingBatchEnrollment
 
 router = APIRouter(prefix="/calendar", tags=["calendar"])
 
@@ -32,6 +34,8 @@ class CalendarEvent(BaseModel):
     course_code: str
     starts_at: datetime
     ended_at: datetime | None = None
+    provider: str | None = None
+    meeting_url: str | None = None
     status: Literal["scheduled", "started", "ended"] | None = None
 
 
@@ -47,6 +51,17 @@ def events(
     if not timedelta(0) < end - start <= timedelta(days=62):
         raise HTTPException(422, "Choose a calendar range of up to 62 days")
     scope = courses_query(db, user).with_entities(Course.id)
+    batch_scope = None
+    if user.institution.institution_type == InstitutionType.training_institution.value:
+        batches = db.query(TrainingBatch.id).filter(TrainingBatch.institution_id == user.institution_id)
+        if user.role == UserRole.student:
+            batches = batches.join(TrainingBatchEnrollment).filter(
+                TrainingBatchEnrollment.student_id == user.id,
+                TrainingBatchEnrollment.status.in_(("active", "completed")),
+            )
+        elif user.role == UserRole.faculty:
+            batches = batches.filter(TrainingBatch.trainer_id == user.id)
+        batch_scope = batches
     result = []
     planned_session_ids = db.query(ScheduledClass.session_id).filter(
         ScheduledClass.course_id.in_(scope), ScheduledClass.session_id.is_not(None),
@@ -58,6 +73,8 @@ def events(
         )
         if model is ClassSession:
             query = query.filter(ClassSession.id.not_in(planned_session_ids))
+            if batch_scope is not None:
+                query = query.filter(ClassSession.training_batch_id.in_(batch_scope))
         rows = query.order_by(field, model.id).limit(2001).all()
         if len(rows) > 2000:
             raise HTTPException(422, "Too many events. Choose a shorter calendar range")
@@ -75,13 +92,17 @@ def events(
     plans = db.query(ScheduledClass, Course).join(Course).outerjoin(ClassSession).filter(
         ScheduledClass.course_id.in_(scope), ScheduledClass.starts_at >= start,
         ScheduledClass.starts_at < end, ScheduledClass.cancelled_at.is_(None),
-    ).order_by(ScheduledClass.starts_at, ScheduledClass.id).limit(2001).all()
+    )
+    if batch_scope is not None:
+        plans = plans.filter(ScheduledClass.training_batch_id.in_(batch_scope))
+    plans = plans.order_by(ScheduledClass.starts_at, ScheduledClass.id).limit(2001).all()
     if len(plans) > 2000:
         raise HTTPException(422, "Too many events. Choose a shorter calendar range")
     result.extend(CalendarEvent(
         id=f"scheduled-{plan.id}", kind="class", title=plan.title,
         course_id=course.id, course_name=course.name, course_code=course.code,
-        starts_at=utc(plan.starts_at),
+        starts_at=utc(plan.starts_at), provider=plan.provider,
+        meeting_url=plan.meeting_url if user.role in (UserRole.student, UserRole.faculty) else None,
         ended_at=utc(plan.session.ended_at) if plan.session_id and plan.session.ended_at else None,
         status="ended" if plan.session_id and plan.session.ended_at else "started" if plan.session_id else "scheduled",
     ) for plan, course in plans)

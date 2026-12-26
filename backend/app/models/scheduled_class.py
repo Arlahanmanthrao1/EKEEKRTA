@@ -12,6 +12,8 @@ class ScheduledClass(Base):
     training_batch_id = Column(Integer, ForeignKey("training_batches.id"), nullable=True, index=True)
     title = Column(String(200), nullable=False)
     starts_at = Column(DateTime(timezone=True), nullable=False)
+    provider = Column(String(16), nullable=False, default="ekeekrta", server_default="ekeekrta")
+    meeting_url = Column(String(2048), nullable=True)
     cancelled_at = Column(DateTime(timezone=True), nullable=True)
     session_id = Column(Integer, ForeignKey("class_sessions.id"), nullable=True, unique=True)
     course = relationship("Course")

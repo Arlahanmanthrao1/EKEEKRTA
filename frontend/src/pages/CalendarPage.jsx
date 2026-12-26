@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ExternalMeetingLink } from "./MeetingPlatforms";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -58,6 +59,7 @@ export function CalendarView({ month, selected, events, loading, error, onMonth,
         {!loading && !error && (selectedEvents.length ? <ul>{selectedEvents.map(event => <li key={event.id} className={`calendar-agenda-item ${event.kind}`}>
           <span className="calendar-event-type">{event.kind === "assignment" ? "Assignment due" : event.status === "scheduled" ? "Class scheduled" : event.status === "ended" ? "Class ended" : "Class started"} · {time(event.starts_at)}</span>
           <h3>{event.title}</h3><p>{event.course_code} · {event.course_name}</p>
+          <ExternalMeetingLink plan={event} />
           {event.ended_at && <p>Ended {new Date(event.ended_at).toLocaleString()}</p>}
           <Link to={dashboardPath(role, eventPage(role, event))}>{event.status === "scheduled" && role === "faculty" ? "Manage schedule" : event.kind === "assignment" && role !== "hod" ? "View assignments" : "View courses"} →</Link>
         </li>)}</ul> : <EmptyState>No dated events on this day.</EmptyState>)}

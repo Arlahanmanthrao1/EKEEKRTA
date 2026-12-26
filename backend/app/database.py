@@ -83,6 +83,8 @@ def ensure_schema_compatibility():
             "training_batch_id": "INTEGER REFERENCES training_batches(id)",
         },
         "scheduled_classes": {
+            "provider": "VARCHAR(16) NOT NULL DEFAULT 'ekeekrta'",
+            "meeting_url": "VARCHAR(2048)",
             "training_batch_id": "INTEGER REFERENCES training_batches(id)",
         },
     }

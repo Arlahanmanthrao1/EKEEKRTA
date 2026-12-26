@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 import uuid
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, field_validator
 from sqlalchemy.orm import Session, joinedload
@@ -7,6 +8,7 @@ from app.database import get_db
 from app.core.access import course_access, courses_query
 from app.core.deps import require_roles
 from app.core.session_lock import lock_course_sessions
+from app.integrations.meeting_provider import create_meeting
 from app.models.course import Course
 from app.models.user import UserRole
 from app.models.attendance import ClassSession
@@ -25,6 +27,8 @@ class ScheduleCreate(BaseModel):
     training_batch_id: int | None = Field(default=None, gt=0)
     title: str = Field(min_length=1, max_length=200)
     starts_at: AwareDatetime
+    provider: Literal["ekeekrta", "google_meet", "zoom"] = "ekeekrta"
+    duration_minutes: int = Field(default=60, ge=15, le=480)
 
     @field_validator("starts_at")
     @classmethod
@@ -49,7 +53,8 @@ def plan_data(plan):
     return {"id": plan.id, "course_id": plan.course_id,
             "training_batch_id": plan.training_batch_id, "title": plan.title,
             "course_name": plan.course.name, "course_code": plan.course.code,
-            "starts_at": as_utc(plan.starts_at), "session_id": plan.session_id, "status": status}
+            "starts_at": as_utc(plan.starts_at), "session_id": plan.session_id, "status": status,
+            "provider": plan.provider, "meeting_url": plan.meeting_url if status == "scheduled" else None}
 
 
 @router.get("")
@@ -96,7 +101,11 @@ def create_plan(payload: ScheduleCreate, db: Session = Depends(get_db), user=Dep
     ).first()
     if duplicate:
         raise HTTPException(409, "This course already has a class at that date and time")
-    plan = ScheduledClass(**payload.model_dump())
+    meeting_url = None
+    if payload.provider != "ekeekrta":
+        meeting_url = create_meeting(db, user, payload.provider, payload.title,
+                                     payload.starts_at, payload.duration_minutes)
+    plan = ScheduledClass(**payload.model_dump(exclude={"duration_minutes"}), meeting_url=meeting_url)
     db.add(plan)
     db.commit()
     db.refresh(plan)
@@ -122,6 +131,8 @@ def start_plan(plan_id: int, db: Session = Depends(get_db), user=Depends(faculty
     plan = editable_plan(db, user, plan_id)
     if plan.cancelled_at:
         raise HTTPException(409, "This scheduled class was cancelled")
+    if plan.provider != "ekeekrta":
+        raise HTTPException(409, "Open the external meeting link from the schedule")
     if plan.session_id:
         if plan.session.ended_at:
             raise HTTPException(409, "This class has already ended")
