@@ -29,7 +29,7 @@ export const trainingStudentPortalSections = [
     item("timetable", "Timetable", "calendar"), item("settings", "Settings", "settings"),
   ] },
   { id: "learning", label: "Learning", entry: "batches", items: [
-    item("batches", "My Batches", "courses"),
+    item("batches", "My Batches", "courses"), item("recorded-classes", "Recorded Classes", "material"),
     item("assignments", "Assignments", "assignments"), item("quizzes", "Quizzes", "quiz"),
     item("programming-assessments", "Programming Assessments", "code"),
     item("notes", "Notes", "assignments"), item("study-materials", "Study Materials", "material"),

@@ -361,6 +361,8 @@ def queue_recording_preparation(recording_id: int, db: Session = Depends(get_db)
     if not item:
         raise HTTPException(404, "Recording not found")
     _manager(db, user, item.course_id)
+    if item.status == "drive_attached":
+        raise HTTPException(409, "Lecture processing requires a recording imported by the private worker")
     models = model_capabilities(settings.native_speech_model_executable,
         settings.native_speech_model_id, settings.native_slide_ocr_executable,
         settings.native_slide_ocr_model_id)
@@ -469,6 +471,9 @@ def upload_recording(session_id: int, file: UploadFile = File(...),
             existing.original_filename = filename
             existing.content_type = content_type
             existing.storage_key = storage_key
+            existing.drive_upload_status = "not_applicable"
+            existing.drive_file_id = existing.drive_owner_id = existing.drive_owner_email = None
+            existing.drive_web_url = existing.drive_error_code = existing.drive_uploaded_at = None
             existing.size_bytes = size
             existing.sha256 = digest.hexdigest()
             existing.status = "uploaded"

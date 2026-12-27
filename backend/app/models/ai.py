@@ -121,7 +121,7 @@ class AILectureCaptionCapture(Base):
 
 
 class AILectureRecording(Base):
-    """Private local recording intake; media is never served by the public API."""
+    """Private class recording stored locally or in a trainer’s Google Drive."""
 
     __tablename__ = "ai_lecture_recordings"
     __table_args__ = (UniqueConstraint("session_id", name="uq_ai_lecture_recording_session"),)
@@ -140,6 +140,8 @@ class AILectureRecording(Base):
     drive_upload_status = Column(String(24), nullable=False, default="not_applicable",
                                  server_default="not_applicable")
     drive_file_id = Column(String(180), nullable=True)
+    drive_owner_id = Column(Integer, nullable=True)
+    drive_owner_email = Column(String(254), nullable=True)
     drive_web_url = Column(String(2048), nullable=True)
     drive_error_code = Column(String(80), nullable=True)
     drive_uploaded_at = Column(DateTime(timezone=True), nullable=True)

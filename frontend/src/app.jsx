@@ -28,6 +28,7 @@ import TrainingBatchesPage from "./pages/TrainingBatchesPage";
 import TrainingBatchPage from "./pages/TrainingBatchPage";
 import TrainingAttendancePage from "./components/dashboard/TrainingAttendance";
 import CourseIntegrations from "./pages/CourseIntegrations";
+import RecordedClasses from "./pages/RecordedClasses";
 import DataExchangePage from "./pages/DataExchangePage";
 import { ThemeProvider } from "./context/ThemeContext";
 
@@ -41,6 +42,7 @@ function DashboardRouter() {
   if (page === "onboarding" && user.role === "admin") return <InstitutionOnboarding />;
   if (page === "batches" && user.institution?.institution_type === "training_institution") return <TrainingBatchesPage />;
   if (page === "integrations") return <CourseIntegrations />;
+  if (page === "recorded-classes") return <RecordedClasses />;
   if (page === "attendance" && user.institution?.institution_type === "training_institution") return <TrainingAttendancePage />;
   if (page === "data-exchange" && user.role === "faculty" && user.institution?.institution_type === "university") return <DataExchangePage />;
   if (page === "calendar" || (user.role === "student" && page === "timetable")) return <CalendarPage />;

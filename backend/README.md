@@ -346,8 +346,8 @@ in [`deployment/jitsi/README.md`](../deployment/jitsi/README.md).
 
 ### Training-batch recording delivery to Google Drive
 
-A trainer connects their own Google account from the Create Batch page and
-chooses a folder with Google Picker. EKEEKRTA requests the limited `drive.file`
+A trainer connects their own Google account from Integrations and chooses
+a folder or video with Google Picker. EKEEKRTA requests the limited `drive.file`
 scope, stores the trainer's refresh token encrypted with `SECRET_KEY`, and never
 returns that token to the browser. The browser receives only a short-lived
 access token for the folder picker. The selected folder ID is never exposed by
@@ -362,7 +362,7 @@ backend with:
 GOOGLE_DRIVE_OAUTH_CLIENT_ID=your-web-client-id.apps.googleusercontent.com
 GOOGLE_DRIVE_OAUTH_CLIENT_SECRET=your-backend-only-client-secret
 GOOGLE_DRIVE_OAUTH_REDIRECT_URI=http://127.0.0.1:8000/integrations/google-drive/callback
-GOOGLE_DRIVE_FRONTEND_RETURN_URL=http://127.0.0.1:5173/faculty/create-course
+GOOGLE_DRIVE_FRONTEND_RETURN_URL=http://127.0.0.1:5173/faculty/integrations
 GOOGLE_DRIVE_UPLOAD_CHUNK_MB=8
 ```
 
@@ -378,28 +378,38 @@ Restrict that key to the Google Picker API and the real EKEEKRTA web origins.
 For production, replace both localhost URLs with the exact HTTPS backend and
 frontend URLs and add the production callback in the OAuth client.
 
-For training institutions, automatic recording becomes available only when the
-self-hosted Jitsi/Jibri settings, the trainer's personal Drive authorization
-and the batch folder are all configured. A finalized Jibri file is imported privately,
-queued for AI preparation and streamed to the selected Drive folder. Drive and
-AI statuses are recorded independently, so an upload failure never looks like a
-successful recording. Retry one failed upload on the private worker with:
+**Trainer** → **Integrations** → **Connect my Google Drive** authorizes the
+trainer’s own account. If the Google OAuth app is in Testing, add each trainer
+as an OAuth test user. The Picker project number, API key, and OAuth client
+should belong to the same Google Cloud project.
+
+Open a training batch and use **Choose folder from My Drive** to set a
+trainer-owned folder for finalized recordings. When the private Jibri worker
+imports a finalized batch video and runs its preparation job, it uploads a copy
+to that folder. The existing sharing flag must be enabled at import or the
+trainer must choose **Share with learners**. JaaS iframe meetings need a
+separately captured video for this workflow. Once the video is in the trainer’s
+Drive, choose **Choose recording from My Drive** on the ended class and confirm
+sharing. The file stays in Drive and is associated with the class.
+
+**Learner** → **Learning** → **Recorded Classes** lists published videos from
+the learner’s batches and plays them in the browser. The API checks batch
+membership and visibility on each stream request, including seeks. Learners
+use their EKEEKRTA session and do not sign in to Google. Keep the recordings
+folder private. If the trainer disconnects or changes Google accounts, videos
+stored in the previous account become unavailable until authorization is restored.
+
+If a background upload fails, reconnect the correct account or reselect the
+destination and retry the upload on the private worker:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\upload_recording_to_drive.py --recording-id 123
 ```
 
-Disconnecting Drive revokes the trainer connection and prevents new recordings
-from uploading until that trainer reconnects. JaaS development meetings and
-the Vercel backend do not provide this automatic
-file-recording path. The Drive integration must run beside the institution's
-self-hosted Jibri storage. Folder sharing determines who can open recordings;
-EKEEKRTA does not make Drive files public.
-
-This is a completed application integration contract, **not a trained model or
-verified Jibri installation**. On the current machine FFmpeg is absent and the
-Docker engine is stopped, so automatic recording, real transcription accuracy,
-OCR accuracy and multi-device calling remain unverified.
+For a Vercel rollout, verify playback and seeking with a full-length recording
+and realistic concurrency. Each streamed request is subject to the function’s
+maximum execution time.
+See [Vercel function limits](https://vercel.com/docs/functions/limitations).
 
 Recording expiry is disabled by default. After the institution approves a
 policy, set `RECORDING_RETENTION_DAYS` above zero, preview eligible IDs, and only

@@ -1,5 +1,8 @@
 """Disposable coverage for training batch isolation and delivery workflows."""
 import unittest
+import os
+
+import httpx
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +18,7 @@ import app.models
 from app.core.security import create_access_token
 from app.database import Base, get_db
 from app.models.course import Course
+from app.models.google_drive import GoogleDriveConnection
 from app.models.attendance import Attendance, ClassSession
 from app.models.institution import Department, Institution, InstitutionType
 from app.models.training import TrainingBatchEnrollment
@@ -210,6 +214,60 @@ class TrainingBatchTest(unittest.TestCase):
             self.db.query(TrainingBatchEnrollment).filter_by(batch_id=batch["id"], student_id=3).delete()
             self.db.commit()
             self.assertEqual(self.client.get(video_path, params={"ticket": ticket}).status_code, 404)
+
+    def test_drive_recording_lists_and_seeks_on_hosted_api_for_enrolled_learners(self):
+        batch = self.create_batch()
+        path = f"/training/batches/{batch['id']}"
+        self.assertEqual(self.request("POST", f"{path}/learners", json={"student_id": 3}).status_code, 201)
+        session = self.request("POST", "/attendance/sessions", user=2,
+                               json={"course_id": 1, "training_batch_id": batch["id"]}).json()
+        session_id = session["id"]
+        path += f"/classes/{session_id}"
+        payload = {"file_id": "TestDriveVideo_123", "permissions_confirmed": True}
+        self.assertEqual(self.request("PUT", f"{path}/drive-recording", user=2, json=payload).status_code, 404)
+        self.assertEqual(self.request("PATCH", f"/attendance/sessions/{session_id}/end", user=2).status_code, 200)
+        self.db.add(GoogleDriveConnection(institution_id=1, user_id=2, google_email="trainer@gmail.com",
+                                         encrypted_refresh_token="unused", scopes="drive.file"))
+        self.db.commit()
+        file = {"id": payload["file_id"], "name": "demo.mp4", "mimeType": "video/mp4", "size": 20}
+        calls = []
+
+        def serve(request):
+            calls.append(request)
+            return httpx.Response(206, headers={"Content-Range": "bytes 4-7/20", "Set-Cookie": "secret=1"},
+                                  stream=httpx.ByteStream(b"ftyp"))
+
+        google_client = httpx.Client(transport=httpx.MockTransport(serve))
+        with patch.dict(os.environ, {"VERCEL": "1"}), patch.object(
+                settings, "google_drive_oauth_client_id", "client"), patch.object(
+                training, "validate_recording_file", return_value=file), patch.object(
+                training, "refresh_access_token", return_value={"access_token": "server-only"}), patch(
+                "app.integrations.google_drive.httpx.Client", return_value=google_client):
+            added = self.request("PUT", f"{path}/drive-recording", user=2, json=payload)
+            self.assertEqual(added.status_code, 200, added.text)
+            unauthorized = self.request("GET", "/training/recordings", user=4).json()
+            self.assertEqual(unauthorized["recordings"], [])
+            listed = self.request("GET", "/training/recordings", user=3)
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual([row["session_id"] for row in listed.json()["recordings"]], [session_id])
+            self.assertNotIn(payload["file_id"], listed.text)
+            self.assertEqual(self.request("POST", f"{path}/playback", user=4).status_code, 404)
+            ticket = self.request("POST", f"{path}/playback", user=3).json()["ticket"]
+            response = self.client.get(f"{path}/recording", params={"ticket": ticket},
+                                       headers={"Range": "bytes=4-7"})
+            self.assertEqual(response.status_code, 206, response.text)
+            self.assertEqual(response.content, b"ftyp")
+            self.assertEqual(response.headers["content-range"], "bytes 4-7/20")
+            self.assertNotIn("set-cookie", response.headers)
+            self.assertEqual(calls[0].headers["range"], "bytes=4-7")
+            self.assertEqual(calls[0].headers["authorization"], "Bearer server-only")
+            self.db.query(GoogleDriveConnection).filter_by(user_id=2).update({"google_email": "different@gmail.com"})
+            self.db.commit()
+            self.assertEqual(self.client.get(f"{path}/recording", params={"ticket": ticket}).status_code, 404)
+            self.assertEqual(self.request("PATCH", f"{path}/recording-visibility?visible=false", user=2).status_code, 200)
+            self.assertEqual(self.request("GET", "/training/recordings", user=3).json()["recordings"], [])
+            self.assertEqual(self.client.get(f"{path}/recording", params={"ticket": ticket}).status_code, 401)
+            self.assertEqual(len(calls), 1)
 
     def test_university_cannot_open_training_workspace(self):
         self.assertEqual(self.request("GET", "/training/batches", user=5).status_code, 404)

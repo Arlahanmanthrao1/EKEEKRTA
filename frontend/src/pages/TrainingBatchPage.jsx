@@ -2,7 +2,9 @@ import { ExternalMeetingLink, MeetingProviderFields } from "./MeetingPlatforms";
 import { meetingDefaults } from "./SchedulePage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { apiFetch, apiUrl } from "../api/client";
+import { apiFetch } from "../api/client";
+import BatchRecordingPlayer from "../components/BatchRecordingPlayer";
+import { GoogleDrivePicker } from "../components/TrainingRecordingDrive";
 import { useAuth } from "../context/AuthContext";
 import DashboardShell, { EmptyState } from "../components/dashboard/DashboardShell";
 import "../styles/dashboard.css";
@@ -10,28 +12,6 @@ import "../styles/training.css";
 
 function ProgressBar({ value = 0 }) {
   return <div className="batch-progress"><span style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /><strong>{value}%</strong></div>;
-}
-
-function BatchRecordingPlayer({ batchId, sessionId }) {
-  const [url, setUrl] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const path = `/training/batches/${batchId}/classes/${sessionId}`;
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const { ticket } = await apiFetch(`${path}/playback`, { method: "POST" });
-      setUrl(apiUrl(`${path}/recording?ticket=${encodeURIComponent(ticket)}`));
-    } catch (err) { setError(err.message); }
-    finally { setLoading(false); }
-  };
-  return <div className="batch-recording-player">
-    {url ? <video controls preload="metadata" aria-label="Class recording"
-      src={url} onError={() => { setUrl(""); setError("Recording could not play. Try opening it again."); }} /> :
-      <button className="btn btn-soft" type="button" disabled={loading} onClick={load}>{loading ? "Opening…" : "Watch recording"}</button>}
-    {error && <p className="error-banner" role="alert">{error}</p>}
-  </div>;
 }
 
 export default function TrainingBatchPage() {
@@ -144,6 +124,23 @@ export default function TrainingBatchPage() {
     body.append("share_with_learners", "true");
     run(() => apiFetch(`/ai/lectures/sessions/${sessionId}/recording`, { method: "POST", body }), "Recording is available in the batch.");
   };
+  async function setRecordingFolder(folderId) {
+    await apiFetch(`/training/batches/${batch.id}/recording-folder`, {
+      method: "PUT", body: JSON.stringify({ folder_id: folderId }),
+    });
+    setNotice("Drive folder saved for this batch.");
+    setReload(value => value + 1);
+  }
+
+  async function attachRecording(sessionId, fileId) {
+    if (!window.confirm("Confirm you have permission to share this recording with enrolled learners.")) return;
+    await apiFetch(`/training/batches/${batch.id}/classes/${sessionId}/drive-recording`, {
+      method: "PUT", body: JSON.stringify({ file_id: fileId, permissions_confirmed: true }),
+    });
+    setNotice("Recording shared with enrolled learners.");
+    setReload(value => value + 1);
+  }
+
   const changeRecordingVisibility = (sessionId, visible) => {
     if (visible && !window.confirm("Confirm this recording can be shared with enrolled learners.")) return;
     run(() => apiFetch(`/training/batches/${batch.id}/classes/${sessionId}/recording-visibility?visible=${visible}`, { method: "PATCH" }),
@@ -171,9 +168,18 @@ export default function TrainingBatchPage() {
           </section>
 
           <section className="card panel-card"><div className="section-title-row"><div><p className="section-eyebrow">Live delivery</p><h2>Classes, recordings and attendance</h2></div>{trainer && <button className="btn btn-primary" onClick={startNow} disabled={busy || ["completed", "archived"].includes(batch.status)}>Start now</button>}</div>
+            {trainer && <div className="recording-folder-controls">
+              <p>{classes.recording_folder_configured ? "A Drive folder is selected for this batch." : "Choose where this batch’s finalized recordings go in your Drive."} <Link to="/faculty/integrations">Manage Google Drive</Link></p>
+              <GoogleDrivePicker kind="folder" onSelect={setRecordingFolder} disabled={busy} />
+            </div>}
             {trainer && <form className="batch-schedule-form" onSubmit={scheduleClass}><input className="field" required placeholder="Class title" value={classForm.title} onChange={event => setClassForm({ ...classForm, title: event.target.value })} /><input className="field" type="datetime-local" required value={classForm.starts_at} onChange={event => setClassForm({ ...classForm, starts_at: event.target.value })} /><MeetingProviderFields form={classForm} setForm={setClassForm} busy={busy} /><button className="btn btn-soft" disabled={busy}>Schedule</button></form>}
             {!classes.scheduled.length && !classes.sessions.length && <EmptyState>No classes have been scheduled or started.</EmptyState>}
-            <div className="class-ledger">{classes.scheduled.map(plan => <article key={`p-${plan.id}`}><div><span className="pill pill-muted">{plan.status}</span><strong>{plan.title}</strong><time>{new Date(plan.starts_at).toLocaleString()}</time></div><ExternalMeetingLink plan={plan} />{trainer && plan.status === "scheduled" && !plan.meeting_url && <button className="btn btn-soft" onClick={() => startPlan(plan)} disabled={busy}>Start class</button>}{plan.status === "live" && <button className="btn btn-primary" onClick={() => joinSession(plan.session_id)} disabled={busy}>{trainer ? "Rejoin" : "Join class"}</button>}</article>)}{classes.sessions.filter(session => !session.ended_at && !classes.scheduled.some(plan => plan.session_id === session.id)).map(session => <article key={`live-${session.id}`}><div><span className="pill batch-status-active">Live</span><strong>Live class</strong><time>{new Date(session.scheduled_at).toLocaleString()}</time></div><button className="btn btn-primary" onClick={() => joinSession(session.id)} disabled={busy}>{trainer ? "Rejoin" : "Join class"}</button></article>)}{classes.sessions.filter(session => session.ended_at).map(session => <article key={`s-${session.id}`}><div><span className="pill batch-status-completed">Ended</span><strong>Class session</strong><time>{new Date(session.scheduled_at).toLocaleString()}</time></div>{session.recording_available ? <BatchRecordingPlayer batchId={batch.id} sessionId={session.id} /> : <span className="footnote">Recording not available yet</span>}{classes.recording_upload_available && <>{session.recording_awaiting_share || session.recording_available ? <button className="btn btn-soft" type="button" disabled={busy} onClick={() => changeRecordingVisibility(session.id, !session.recording_available)}>{session.recording_available ? "Hide from learners" : "Share with learners"}</button> : <label className="field-label">Upload recording<input className="field" type="file" accept=".mp4,.webm" disabled={busy} onChange={event => uploadRecording(event, session.id)} /></label>}</>}</article>)}</div>
+            <div className="class-ledger">{classes.scheduled.map(plan => <article key={`p-${plan.id}`}><div><span className="pill pill-muted">{plan.status}</span><strong>{plan.title}</strong><time>{new Date(plan.starts_at).toLocaleString()}</time></div><ExternalMeetingLink plan={plan} />{trainer && plan.status === "scheduled" && !plan.meeting_url && <button className="btn btn-soft" onClick={() => startPlan(plan)} disabled={busy}>Start class</button>}{plan.status === "live" && <button className="btn btn-primary" onClick={() => joinSession(plan.session_id)} disabled={busy}>{trainer ? "Rejoin" : "Join class"}</button>}</article>)}{classes.sessions.filter(session => !session.ended_at && !classes.scheduled.some(plan => plan.session_id === session.id)).map(session => <article key={`live-${session.id}`}><div><span className="pill batch-status-active">Live</span><strong>Live class</strong><time>{new Date(session.scheduled_at).toLocaleString()}</time></div><button className="btn btn-primary" onClick={() => joinSession(session.id)} disabled={busy}>{trainer ? "Rejoin" : "Join class"}</button></article>)}{classes.sessions.filter(session => session.ended_at).map(session => <article key={`s-${session.id}`}><div><span className="pill batch-status-completed">Ended</span><strong>{classes.scheduled.find(plan => plan.session_id === session.id)?.title || "Class session"}</strong><time>{new Date(session.scheduled_at).toLocaleString()}</time>
+              {session.drive_upload_status === "failed" && <p className="footnote">Drive upload failed. Check the trainer’s Drive connection and batch folder.</p>}
+            </div>{session.recording_available ? <BatchRecordingPlayer batchId={batch.id} sessionId={session.id} /> : <span className="footnote">Recording not available yet</span>}{manager && <>{session.recording_awaiting_share || session.recording_available ? <button className="btn btn-soft" type="button" disabled={busy} onClick={() => changeRecordingVisibility(session.id, !session.recording_available)}>{session.recording_available ? "Hide from learners" : "Share with learners"}</button> : <div className="recording-folder-controls">
+              {trainer && <GoogleDrivePicker kind="video" disabled={busy} onSelect={fileId => attachRecording(session.id, fileId)} />}
+              {classes.recording_upload_available && <label className="field-label">Upload local recording<input className="field" type="file" accept=".mp4,.webm" disabled={busy} onChange={event => uploadRecording(event, session.id)} /></label>}
+            </div>}</>}</article>)}</div>
           </section>
 
           <section className="card panel-card"><div className="section-title-row"><div><p className="section-eyebrow">Measured outcomes</p><h2>{manager ? "Learner progress" : "My progress"}</h2></div></div>

@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     google_drive_oauth_client_id: str = ""
     google_drive_oauth_client_secret: SecretStr = SecretStr("")
     google_drive_oauth_redirect_uri: str = "http://127.0.0.1:8000/integrations/google-drive/callback"
-    google_drive_frontend_return_url: str = "http://127.0.0.1:5173/faculty/create-course"
+    google_drive_frontend_return_url: str = "http://127.0.0.1:5173/faculty/integrations"
     google_drive_upload_chunk_mb: int = Field(default=8, ge=1, le=64)
     # Zero disables expiry; an institution must explicitly approve a policy.
     recording_retention_days: int = Field(default=0, ge=0, le=3650)

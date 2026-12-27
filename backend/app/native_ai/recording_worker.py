@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.recording_storage import prepared_media_path, recording_path, recording_root
-from app.integrations.google_drive import DriveUploadError, upload_file_to_drive
+from app.integrations.google_drive import recording_drive_connection, DriveUploadError, upload_file_to_drive
 from app.models.ai import (AIAuditLog, AILectureContent, AILecturePreparationJob,
                            AILectureRecording)
 from app.models.course import Course
@@ -51,6 +51,9 @@ def upload_training_recording(db: Session, recording: AILectureRecording,
     course = db.get(Course, recording.course_id)
     session = db.get(ClassSession, recording.session_id)
     batch = db.get(TrainingBatch, session.training_batch_id) if session and session.training_batch_id else None
+    if session and session.training_batch_id and (not batch or batch.course_id != recording.course_id
+                                                   or batch.institution_id != recording.institution_id):
+        raise DriveUploadError("training_batch_recording_mismatch")
     institution = db.get(Institution, recording.institution_id)
     if not institution or institution.institution_type != InstitutionType.training_institution.value:
         recording.drive_upload_status = "not_applicable"
@@ -71,6 +74,8 @@ def upload_training_recording(db: Session, recording: AILectureRecording,
     try:
         if not trainer_id:
             raise DriveUploadError("training_batch_trainer_missing")
+        connection = recording_drive_connection(db, trainer_id, recording.institution_id) if batch else None
+        owner_email = connection.google_email if connection else None
         result = uploader(db, trainer_id,
                           recording_path(recording_root(), recording.storage_key),
                           recording.original_filename, recording.content_type,
@@ -78,6 +83,9 @@ def upload_training_recording(db: Session, recording: AILectureRecording,
         recording = db.get(AILectureRecording, recording.id)
         recording.drive_upload_status = "uploaded"
         recording.drive_file_id = result["file_id"]
+        if connection is not None:
+            recording.drive_owner_id = trainer_id
+            recording.drive_owner_email = owner_email
         recording.drive_web_url = result["web_url"]
         recording.drive_error_code = None
         recording.drive_uploaded_at = datetime.now(timezone.utc)
@@ -132,8 +140,9 @@ def process_next_recording_job(db: Session, institution_id: int | None = None,
         prepared_path = prepared_media_path(recording_root(), recording.storage_key)
         # Never copy changed or truncated media to an external destination.
         verify_recording_file(recording)
-        # Finalized recordings are delivered inside EKEEKRTA. The preparation
-        # worker does not transfer them to a trainer's external account.
+        session = db.get(ClassSession, recording.session_id)
+        if session and session.training_batch_id:
+            upload_training_recording(db, recording)
         recording = db.get(AILectureRecording, recording.id)
         job = db.get(AILecturePreparationJob, job.id)
         audio_path = prepared_path / "audio.wav"

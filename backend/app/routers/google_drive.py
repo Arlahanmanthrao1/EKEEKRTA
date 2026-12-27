@@ -7,7 +7,7 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -127,6 +127,10 @@ def callback(code: str = Query(min_length=1), state: str = Query(min_length=1),
             scopes=token_payload.get("scope") or DRIVE_SCOPE)
         db.add(connection)
     else:
+        if not refresh_token and (connection.revoked_at or connection.institution_id != item.institution_id
+                                  or connection.google_email.casefold() != profile["email"].casefold()):
+            db.commit()
+            raise HTTPException(502, "Google did not issue an offline authorization; connect again")
         connection.google_email = profile["email"]
         connection.institution_id = item.institution_id
         connection.revoked_at = None
@@ -138,8 +142,10 @@ def callback(code: str = Query(min_length=1), state: str = Query(min_length=1),
 
 
 @router.post("/access-token")
-def picker_token(db: Session = Depends(get_db), user: User = Depends(require_roles(UserRole.faculty))):
+def picker_token(response: Response, db: Session = Depends(get_db),
+                 user: User = Depends(require_roles(UserRole.faculty))):
     _trainer(user)
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         return refresh_access_token(db, user.id)
     except DriveUploadError as error:

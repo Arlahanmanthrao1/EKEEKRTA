@@ -3,10 +3,13 @@ import hashlib
 import io
 import os
 import secrets
+from pathlib import Path
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile
 from jose import JWTError
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -16,6 +19,8 @@ from app.core.deps import ensure_institution_active, get_current_user, require_r
 from app.core.recording_storage import recording_path, recording_root, stream_private_recording
 from app.core.security import create_access_token, decode_access_token
 from app.database import get_db
+from app.integrations.google_drive import (DriveUploadError, recording_drive_connection, refresh_access_token,
+                                           stream_drive_recording, validate_drive_folder, validate_recording_file)
 from app.models.assignment import Assignment, Submission
 from app.models.ai import AILectureRecording
 from app.models.attendance import Attendance, ClassSession
@@ -499,6 +504,119 @@ def reorder_lessons(module_id: int, payload: TrainingOrderUpdate, db: Session = 
     return Response(status_code=204)
 
 
+class RecordingFolderIn(BaseModel):
+    folder_id: str = Field(min_length=10, max_length=180)
+
+
+class DriveRecordingIn(BaseModel):
+    file_id: str = Field(min_length=10, max_length=180)
+    permissions_confirmed: bool
+
+
+@router.put("/batches/{batch_id}/recording-folder")
+def set_recording_folder(batch_id: int, payload: RecordingFolderIn, db: Session = Depends(get_db),
+                         user: User = Depends(require_roles(UserRole.faculty))):
+    batch = _batch(db, user, batch_id, manage=True)
+    try:
+        recording_drive_connection(db, user.id, batch.institution_id)
+        folder = validate_drive_folder(db, user.id, payload.folder_id)
+    except DriveUploadError as error:
+        raise HTTPException(422, str(error).replace("_", " ")) from None
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
+    batch.recording_drive_folder_id = folder["id"]
+    db.commit()
+    return {"configured": True}
+
+
+def _is_drive_recording(item: AILectureRecording) -> bool:
+    return bool(item.drive_file_id and item.drive_owner_id and item.drive_owner_email
+                and item.drive_upload_status == "uploaded")
+
+
+def _recording_available(item: AILectureRecording) -> bool:
+    if _is_drive_recording(item):
+        return True
+    if os.getenv("VERCEL"):
+        return False
+    try:
+        return recording_path(recording_root(), item.storage_key).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+@router.get("/recordings")
+def learner_recordings(response: Response, before: int | None = Query(None, gt=0),
+                       db: Session = Depends(get_db),
+                       user: User = Depends(require_roles(UserRole.student))):
+    allowed = _batch_query(db, user).with_entities(TrainingBatch.id)
+    query = db.query(AILectureRecording, ClassSession, TrainingBatch, ScheduledClass.title).join(
+        ClassSession, ClassSession.id == AILectureRecording.session_id).join(
+        TrainingBatch, _completed_classes()).outerjoin(
+        ScheduledClass, ScheduledClass.session_id == ClassSession.id).filter(
+        TrainingBatch.id.in_(allowed), AILectureRecording.institution_id == TrainingBatch.institution_id,
+        AILectureRecording.course_id == TrainingBatch.course_id,
+        AILectureRecording.learner_visible.is_(True), AILectureRecording.deleted_at.is_(None))
+    if before is not None:
+        query = query.filter(AILectureRecording.id < before)
+    rows = query.order_by(AILectureRecording.id.desc()).limit(101).all()
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"recordings": [
+        {"session_id": session.id, "batch_id": batch.id, "batch_name": batch.name,
+         "title": title or "Class session", "scheduled_at": session.scheduled_at}
+        for item, session, batch, title in rows[:100] if _recording_available(item)
+    ], "next_before": rows[99][0].id if len(rows) > 100 else None}
+
+
+@router.put("/batches/{batch_id}/classes/{session_id}/drive-recording")
+def attach_drive_recording(batch_id: int, session_id: int, payload: DriveRecordingIn,
+                           db: Session = Depends(get_db),
+                           user: User = Depends(require_roles(UserRole.faculty))):
+    if not payload.permissions_confirmed:
+        raise HTTPException(422, "Confirm permission to share this recording with the batch")
+    batch = _batch(db, user, batch_id, manage=True)
+    session = db.get(ClassSession, session_id)
+    if (not session or session.training_batch_id != batch.id or session.course_id != batch.course_id
+            or not session.ended_at):
+        raise HTTPException(404, "Ended batch class was not found")
+    try:
+        connection = recording_drive_connection(db, user.id, batch.institution_id)
+        file = validate_recording_file(db, connection, payload.file_id)
+        owner_email = connection.google_email
+    except DriveUploadError as error:
+        raise HTTPException(422, str(error).replace("_", " ")) from None
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
+    item = db.query(AILectureRecording).filter_by(session_id=session.id).with_for_update().first()
+    if item and (item.institution_id != batch.institution_id or item.course_id != batch.course_id
+                 or (not item.deleted_at and (item.status != "drive_attached" or item.drive_owner_id != user.id))):
+        raise HTTPException(409, "This class already has a recording from a different source")
+    if not item:
+        item = AILectureRecording(institution_id=batch.institution_id, course_id=batch.course_id,
+                                  session_id=session.id)
+        db.add(item)
+    suffix = ".mp4" if file["mimeType"] == "video/mp4" else ".webm"
+    item.uploaded_by = user.id
+    item.original_filename = Path((file.get("name") or "recording").replace(chr(92), "/")).name[:180]
+    item.content_type = file["mimeType"]
+    item.storage_key = f"{uuid4().hex}{suffix}"
+    item.size_bytes = file["size"]
+    item.sha256 = file.get("sha256Checksum") or ""
+    item.status = "drive_attached"
+    item.drive_upload_status = "uploaded"
+    item.drive_file_id = file["id"]
+    item.drive_owner_id = user.id
+    item.drive_owner_email = owner_email
+    item.drive_web_url = item.drive_error_code = None
+    item.drive_uploaded_at = datetime.now(timezone.utc)
+    item.learner_visible = True
+    item.deleted_at = None
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A recording was added to this class concurrently") from None
+    return {"recording_available": True}
+
+
 @router.get("/batches/{batch_id}/classes")
 def batch_classes(batch_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     batch = _batch(db, user, batch_id)
@@ -508,37 +626,36 @@ def batch_classes(batch_id: int, db: Session = Depends(get_db), user: User = Dep
         ClassSession.scheduled_at.desc()).limit(200).all()
     available_ids = set()
     private_ids = set()
-    if not os.getenv("VERCEL"):
-        rows = db.query(AILectureRecording).filter(
-            AILectureRecording.session_id.in_([row.id for row in sessions if row.ended_at]),
-            AILectureRecording.institution_id == batch.institution_id,
-            AILectureRecording.course_id == batch.course_id,
-            AILectureRecording.deleted_at.is_(None),
-        ).all()
-        for item in rows:
-            try:
-                if recording_path(recording_root(), item.storage_key).is_file():
-                    if item.learner_visible:
-                        available_ids.add(item.session_id)
-                    elif user.role in (UserRole.admin, UserRole.faculty):
-                        private_ids.add(item.session_id)
-            except (OSError, ValueError):
-                continue
+    rows = db.query(AILectureRecording).filter(
+        AILectureRecording.session_id.in_([row.id for row in sessions if row.ended_at]),
+        AILectureRecording.institution_id == batch.institution_id,
+        AILectureRecording.course_id == batch.course_id,
+        AILectureRecording.deleted_at.is_(None),
+    ).all()
+    drive_status = {}
+    for item in rows:
+        if user.role in (UserRole.admin, UserRole.faculty):
+            drive_status[item.session_id] = item.drive_upload_status
+        if _recording_available(item):
+            if item.learner_visible:
+                available_ids.add(item.session_id)
+            elif user.role in (UserRole.admin, UserRole.faculty):
+                private_ids.add(item.session_id)
     return {
         "recording_upload_available": not os.getenv("VERCEL") and user.role in (UserRole.admin, UserRole.faculty),
+        "recording_folder_configured": bool(batch.recording_drive_folder_id) if user.role == UserRole.faculty else False,
         "scheduled": [plan_data(row) for row in plans],
         "sessions": [{"id": row.id, "course_id": row.course_id,
                       "training_batch_id": row.training_batch_id,
                       "scheduled_at": row.scheduled_at, "ended_at": row.ended_at,
                       "recording_available": row.id in available_ids,
-                      "recording_awaiting_share": row.id in private_ids}
+                      "recording_awaiting_share": row.id in private_ids,
+                      "drive_upload_status": drive_status.get(row.id)}
                      for row in sessions],
     }
 
 
 def _batch_recording(db: Session, batch: TrainingBatch, session_id: int) -> AILectureRecording:
-    if os.getenv("VERCEL"):
-        raise HTTPException(503, "Batch recordings require the EKEEKRTA media host")
     item = db.query(AILectureRecording).join(ClassSession, ClassSession.id == AILectureRecording.session_id).filter(
         ClassSession.id == session_id, ClassSession.training_batch_id == batch.id,
         ClassSession.course_id == batch.course_id, ClassSession.ended_at.is_not(None),
@@ -555,7 +672,7 @@ def authorize_recording_playback(batch_id: int, session_id: int, response: Respo
                                  db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     batch = _batch(db, user, batch_id)
     item = _batch_recording(db, batch, session_id)
-    if not item.learner_visible:
+    if not item.learner_visible or not _recording_available(item):
         raise HTTPException(404, "Recording is not available")
     response.headers["Cache-Control"] = "no-store"
     return {"ticket": create_access_token({
@@ -597,6 +714,19 @@ def stream_batch_recording(batch_id: int, session_id: int, ticket: str = Query(m
     if (not item.learner_visible or item.id != claims.get("recording_id")
             or hashlib.sha256(item.storage_key.encode()).hexdigest() != claims.get("media_version")):
         raise denied
+    if _is_drive_recording(item):
+        try:
+            owner = recording_drive_connection(db, item.drive_owner_id, item.institution_id)
+            if owner.google_email.casefold() != item.drive_owner_email.casefold():
+                raise DriveUploadError("recording_owner_account_changed")
+            token = refresh_access_token(db, owner.user_id, connection=owner)["access_token"]
+        except (DriveUploadError, ValueError):
+            raise HTTPException(404, "The trainer’s Google Drive recording is unavailable") from None
+        file_id, content_type = item.drive_file_id, item.content_type
+        db.close()
+        return stream_drive_recording(file_id, token, content_type, range_header)
+    if os.getenv("VERCEL"):
+        raise HTTPException(404, "Recording file is not available")
     try:
         path = recording_path(recording_root(), item.storage_key)
         if not path.is_file():

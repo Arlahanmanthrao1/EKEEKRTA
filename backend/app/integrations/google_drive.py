@@ -6,11 +6,15 @@ import re
 from urllib.parse import urlparse
 
 import httpx
+from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 
 from app.config import settings
 from app.core.secret_box import decrypt_secret
 from app.models.google_drive import GoogleDriveConnection
+from app.models.user import User, UserRole
 
 
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -51,10 +55,20 @@ def _connection(db: Session, trainer_id: int) -> GoogleDriveConnection:
     return item
 
 
-def refresh_access_token(db: Session, trainer_id: int) -> dict:
+def recording_drive_connection(db: Session, trainer_id: int, institution_id: int) -> GoogleDriveConnection:
+    item = _connection(db, trainer_id)
+    trainer = db.get(User, trainer_id)
+    if (item.institution_id != institution_id or not trainer
+            or trainer.institution_id != institution_id or trainer.role != UserRole.faculty):
+        raise DriveUploadError("trainer_drive_not_connected")
+    return item
+
+
+def refresh_access_token(db: Session, trainer_id: int, *,
+                         connection: GoogleDriveConnection | None = None) -> dict:
     if not drive_oauth_configured():
         raise DriveUploadError("drive_oauth_not_configured")
-    connection = _connection(db, trainer_id)
+    connection = connection or _connection(db, trainer_id)
     try:
         refresh_token = decrypt_secret(connection.encrypted_refresh_token)
         response = httpx.post("https://oauth2.googleapis.com/token", data={
@@ -80,16 +94,88 @@ def validate_drive_folder(db: Session, trainer_id: int, folder_id: str) -> dict:
     try:
         response = httpx.get(
             f"https://www.googleapis.com/drive/v3/files/{folder_id}",
-            params={"fields": "id,name,mimeType,trashed", "supportsAllDrives": "true"},
+            params={"fields": "id,name,mimeType,trashed,ownedByMe,capabilities(canAddChildren)", "supportsAllDrives": "true"},
             headers={"Authorization": f"Bearer {token}"}, timeout=20)
         payload = response.json()
     except (httpx.HTTPError, ValueError) as error:
         raise DriveUploadError("drive_folder_check_unavailable") from error
     if response.status_code != 200:
         raise DriveUploadError("drive_folder_not_authorized")
-    if payload.get("mimeType") != "application/vnd.google-apps.folder" or payload.get("trashed"):
+    if (payload.get("mimeType") != "application/vnd.google-apps.folder" or payload.get("trashed")
+            or not payload.get("ownedByMe") or not payload.get("capabilities", {}).get("canAddChildren")):
         raise DriveUploadError("drive_folder_invalid")
     return {"id": payload["id"], "name": payload.get("name") or "Selected folder"}
+
+
+def validate_recording_file(db: Session, connection: GoogleDriveConnection, file_id: str) -> dict:
+    """Check the Picker-selected binary and ownership before publishing."""
+    if not _FOLDER_ID.fullmatch(file_id):
+        raise DriveUploadError("drive_recording_invalid")
+    token = refresh_access_token(db, connection.user_id, connection=connection)["access_token"]
+    try:
+        response = httpx.get(
+            f"https://www.googleapis.com/drive/v3/files/{file_id}",
+            params={"fields": "id,name,mimeType,ownedByMe,trashed,size,sha256Checksum,capabilities(canDownload)"},
+            headers={"Authorization": f"Bearer {token}"}, timeout=20)
+        response.raise_for_status()
+        item = response.json()
+        size = int(item.get("size", 0))
+    except (httpx.HTTPError, ValueError, TypeError) as error:
+        raise DriveUploadError("drive_recording_not_accessible") from error
+    if (item.get("id") != file_id or not item.get("ownedByMe") or item.get("trashed")
+            or item.get("mimeType") not in ("video/mp4", "video/webm") or size <= 0
+            or not item.get("capabilities", {}).get("canDownload")):
+        raise DriveUploadError("drive_recording_must_be_owned_mp4_or_webm")
+    return {**item, "size": size}
+
+
+def stream_drive_recording(file_id: str, token: str, media_type: str, range_header: str | None):
+    """Proxy a private binary over byte ranges without exposing Drive credentials."""
+    if not _FOLDER_ID.fullmatch(file_id) or media_type not in ("video/mp4", "video/webm"):
+        raise HTTPException(404, "Recording is not available")
+    request_headers = {"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"}
+    if range_header:
+        if not re.fullmatch(r"bytes=(?:[0-9]{1,20}-[0-9]{0,20}|-[0-9]{1,20})", range_header):
+            raise HTTPException(416, "Invalid recording range")
+        request_headers["Range"] = range_header
+    client = httpx.Client(timeout=30)
+    try:
+        request = client.build_request("GET", f"https://www.googleapis.com/drive/v3/files/{file_id}",
+                                       params={"alt": "media"}, headers=request_headers)
+        upstream = client.send(request, stream=True)
+    except httpx.HTTPError:
+        client.close()
+        raise HTTPException(502, "Google Drive could not serve the recording") from None
+
+    def close():
+        try:
+            upstream.close()
+        finally:
+            client.close()
+
+    if upstream.status_code == 416:
+        content_range = upstream.headers.get("Content-Range", "")
+        close()
+        raise HTTPException(416, "Invalid recording range", headers={"Content-Range": content_range} if content_range else None)
+    if upstream.status_code not in (200, 206):
+        unavailable = upstream.status_code in (401, 403, 404)
+        close()
+        raise HTTPException(404 if unavailable else 502, "Google Drive could not serve the recording")
+    headers = {
+        "Accept-Ranges": "bytes", "Cache-Control": "private, no-store",
+        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+    headers.update({name: upstream.headers[name] for name in ("Content-Length", "Content-Range")
+                    if name in upstream.headers})
+    def read():
+        try:
+            yield from upstream.iter_raw(chunk_size=128 * 1024)
+        finally:
+            close()
+
+    return StreamingResponse(read(), status_code=upstream.status_code, headers=headers,
+                             media_type=media_type, background=BackgroundTask(close))
 
 
 def upload_file_to_drive(db: Session, trainer_id: int, path: Path, filename: str,

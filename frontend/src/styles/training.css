@@ -91,3 +91,10 @@
 }
 .batch-recording-player video { display: block; width: min(100%, 480px); background: #000; border-radius: 8px; }
 .batch-recording-player { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
+
+.recording-folder-controls { display: grid; gap: .65rem; margin-block: .75rem; }
+.recorded-class-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1rem; margin-block: 1rem; }
+.recorded-class-grid article { display: grid; align-content: start; gap: .65rem; min-width: 0; overflow-wrap: anywhere; }
+.recorded-class-grid h2 { margin: 0; }
+.recorded-class-grid video { width: 100%; max-height: 55vh; }

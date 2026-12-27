@@ -77,6 +77,7 @@ def ensure_schema_compatibility():
             "learner_visible": "BOOLEAN NOT NULL DEFAULT FALSE",
             "drive_upload_status": "VARCHAR(24) NOT NULL DEFAULT 'not_applicable'",
             "drive_file_id": "VARCHAR(180)", "drive_web_url": "VARCHAR(2048)",
+            "drive_owner_id": "INTEGER", "drive_owner_email": "VARCHAR(254)",
             "drive_error_code": "VARCHAR(80)", "drive_uploaded_at": "TIMESTAMP",
         },
         "class_sessions": {
