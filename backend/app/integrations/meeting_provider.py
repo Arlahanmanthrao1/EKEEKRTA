@@ -6,11 +6,13 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.core.secret_box import decrypt_secret, encrypt_secret
+from app.integrations.google_drive import DriveUploadError, recording_drive_connection
 from app.models.institution import InstitutionType
 from app.models.meeting_provider import InstitutionMeetingProviderConnection, MeetingProviderConnection
 
 Provider = Literal["google_meet", "zoom"]
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/meetings.space.created"
+GOOGLE_RECORDING_SCOPE = "https://www.googleapis.com/auth/meetings.space.settings"
 
 
 def credentials(provider: Provider):
@@ -93,7 +95,7 @@ def meeting_url(provider, value):
     raise ProviderError("The provider returned an invalid participant link")
 
 
-def create_meeting(db, user, provider, title, starts_at, duration_minutes):
+def create_meeting(db, user, provider, title, starts_at, duration_minutes, *, record_to_drive=False):
     if not configured(provider):
         raise HTTPException(503, "This meeting provider is not configured")
     connection = connection_query(db, user, provider).with_for_update().first()
@@ -101,6 +103,13 @@ def create_meeting(db, user, provider, title, starts_at, duration_minutes):
         detail = ("Ask your training institution administrator to connect this provider in Integrations"
                   if institution_manages_meetings(user) else "Connect your meeting account in Integrations before scheduling")
         raise HTTPException(409, detail)
+    if record_to_drive:
+        try:
+            drive = recording_drive_connection(db, user.id, user.institution_id)
+        except DriveUploadError:
+            raise HTTPException(409, "Connect your Google Drive from Trainer Integrations before scheduling a recording") from None
+        if drive.google_email.casefold() != connection.account_email.casefold():
+            raise HTTPException(409, "The meeting account email must match your connected Google Drive email. Ask your training administrator to check the connection.")
     try:
         tokens = exchange(provider, grant_type="refresh_token",
                           refresh_token=decrypt_secret(connection.encrypted_refresh_token))
@@ -118,13 +127,30 @@ def create_meeting(db, user, provider, title, starts_at, duration_minutes):
     try:
         if provider == "google_meet":
             # This generates a meeting space; schedule and roster visibility live in the LMS.
-            data = request_json("POST", "https://meet.googleapis.com/v2/spaces", headers=headers, json={})
+            config = {"config": {"artifactConfig": {"recordingConfig": {
+                "autoRecordingGeneration": "ON",
+            }}}} if record_to_drive else {}
+            data = request_json("POST", "https://meet.googleapis.com/v2/spaces", headers=headers, json=config)
+            if record_to_drive and data.get("config", {}).get("artifactConfig", {}).get(
+                    "recordingConfig", {}).get("autoRecordingGeneration") != "ON":
+                db.commit()
+                raise HTTPException(409, "Google Meet did not enable automatic recording. Check the organizer’s Workspace plan and recording permissions.")
             return meeting_url(provider, data.get("meetingUri"))
+        zoom_settings = {"join_before_host": False, "waiting_room": True, "mute_upon_entry": True}
+        if record_to_drive:
+            zoom_settings["auto_recording"] = "cloud"
         data = request_json("POST", "https://api.zoom.us/v2/users/me/meetings", headers=headers, json={
             "topic": title, "type": 2, "start_time": starts_at.isoformat(), "duration": duration_minutes,
-            "settings": {"join_before_host": False, "waiting_room": True, "mute_upon_entry": True},
+            "settings": zoom_settings,
         })
+        if record_to_drive and data.get("settings", {}).get("auto_recording") != "cloud":
+            db.commit()
+            raise HTTPException(409, "Zoom did not enable automatic cloud recording. Check the host’s Zoom plan and cloud recording settings.")
         return meeting_url(provider, data.get("join_url"))
     except ProviderError:
         db.commit()
+        if record_to_drive:
+            detail = ("Google Meet could not schedule recording. Reconnect the organizer’s account and check Workspace recording permissions."
+                      if provider == "google_meet" else "Zoom could not schedule cloud recording. Check the host’s license and recording settings.")
+            raise HTTPException(502, detail) from None
         raise HTTPException(502, "The provider did not return a usable meeting link. Check your provider account before retrying.") from None

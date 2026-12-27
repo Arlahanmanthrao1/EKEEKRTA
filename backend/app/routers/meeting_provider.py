@@ -16,9 +16,11 @@ from app.core.deps import require_roles
 from app.core.institution_domains import configured_login_origins
 from app.core.secret_box import decrypt_secret, encrypt_secret
 from app.database import get_db
-from app.integrations.meeting_provider import (GOOGLE_SCOPE, Provider, ProviderError, account_email,
+from app.integrations.meeting_provider import (GOOGLE_RECORDING_SCOPE, GOOGLE_SCOPE,
+                                               Provider, ProviderError, account_email,
                                                configured, connection_query, credentials, exchange,
                                                institution_manages_meetings)
+from app.models.google_drive import GoogleDriveConnection
 from app.models.institution import Institution
 from app.models.meeting_provider import (InstitutionMeetingProviderConnection, MeetingOAuthState,
                                          MeetingProviderConnection)
@@ -49,10 +51,17 @@ def lock_connection_owner(db, user):
 @router.get("")
 def providers(response: Response, db: Session = Depends(get_db), user=Depends(meeting_staff)):
     response.headers["Cache-Control"] = "no-store"
+    drive = None
+    if institution_manages_meetings(user) and user.role == UserRole.faculty:
+        drive = db.query(GoogleDriveConnection).filter_by(
+            user_id=user.id, institution_id=user.institution_id, revoked_at=None).first()
     return [
         {"provider": provider, "configured": configured(provider),
          "connected": bool(connection),
-         "account_email": connection.account_email if connection and can_manage(user) else None}
+         "account_email": connection.account_email if connection and can_manage(user) else None,
+         "drive_connected": bool(drive),
+         "drive_email_matches": bool(drive and connection and
+                                     drive.google_email.casefold() == connection.account_email.casefold())}
         for provider in ("google_meet", "zoom")
         for connection in [connection_query(db, user, provider).first()]
     ]
@@ -82,7 +91,10 @@ def connect(provider: Provider, request: Request, db: Session = Depends(get_db),
     authorize_url = "https://zoom.us/oauth/authorize"
     if provider == "google_meet":
         authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
-        params.update(scope=f"openid email {GOOGLE_SCOPE}", access_type="offline", prompt="consent",
+        scopes = f"openid email {GOOGLE_SCOPE}"
+        if institution_manages_meetings(user):
+            scopes += f" {GOOGLE_RECORDING_SCOPE}"
+        params.update(scope=scopes, access_type="offline", prompt="consent",
                       code_challenge=challenge, code_challenge_method="S256")
     # Zoom General Apps take scopes from the Marketplace app configuration.
     return {"authorization_url": f"{authorize_url}?{urlencode(params)}"}

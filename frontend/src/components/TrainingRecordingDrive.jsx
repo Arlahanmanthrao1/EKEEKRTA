@@ -27,7 +27,7 @@ function loadPicker() {
   });
 }
 
-export function GoogleDrivePicker({ kind, onSelect, disabled }) {
+export function GoogleDrivePicker({ kind, onSelect, disabled, uploadFolderId }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const folder = kind === "folder";
@@ -39,13 +39,16 @@ export function GoogleDrivePicker({ kind, onSelect, disabled }) {
       if (!pickerKey || !driveAppId) throw new Error("Google Picker needs to be configured by the Ekeekrta operator.");
       const token = await apiFetch("/integrations/google-drive/access-token", { method: "POST" });
       await loadPicker();
-      const { DocsView, ViewId, PickerBuilder, Action } = window.google.picker;
+      const { DocsView, DocsUploadView, ViewId, PickerBuilder, Action } = window.google.picker;
       const view = new DocsView(folder ? ViewId.FOLDERS : ViewId.DOCS);
       if (folder) view.setIncludeFolders(true).setSelectFolderEnabled(true);
       else view.setMimeTypes("video/mp4,video/webm");
-      new PickerBuilder()
+      const builder = new PickerBuilder()
         .setOAuthToken(token.access_token).setDeveloperKey(pickerKey).setAppId(driveAppId)
-        .setOrigin(window.location.origin).addView(view)
+        .setOrigin(window.location.origin);
+      if (uploadFolderId) builder.addView(new DocsUploadView().setParent(uploadFolderId));
+      else builder.addView(view);
+      builder
         .setTitle(folder ? "Choose the batch recording folder" : "Choose a class recording")
         .setCallback(async data => {
           if (data.action === Action.CANCEL) setBusy(false);
@@ -62,7 +65,8 @@ export function GoogleDrivePicker({ kind, onSelect, disabled }) {
 
   return <div>
     <button className="btn btn-soft" type="button" disabled={busy || disabled} onClick={open}>
-      {busy ? "Opening Drive…" : folder ? "Choose folder from My Drive" : "Choose recording from My Drive"}
+      {busy ? "Opening Drive…" : uploadFolderId ? "Upload recording to Drive"
+        : folder ? "Choose folder from My Drive" : "Choose recording from My Drive"}
     </button>
     {error && <p className="error-banner" role="alert">{error}</p>}
   </div>;

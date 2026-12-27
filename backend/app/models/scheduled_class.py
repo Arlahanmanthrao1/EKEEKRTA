@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Index
+from sqlalchemy import Boolean, Column, Integer, String, ForeignKey, DateTime, Index
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -14,6 +14,7 @@ class ScheduledClass(Base):
     starts_at = Column(DateTime(timezone=True), nullable=False)
     provider = Column(String(16), nullable=False, default="ekeekrta", server_default="ekeekrta")
     meeting_url = Column(String(2048), nullable=True)
+    record_to_drive = Column(Boolean, nullable=False, default=False, server_default="false")
     cancelled_at = Column(DateTime(timezone=True), nullable=True)
     session_id = Column(Integer, ForeignKey("class_sessions.id"), nullable=True, unique=True)
     course = relationship("Course")

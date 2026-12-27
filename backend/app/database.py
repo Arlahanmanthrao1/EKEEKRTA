@@ -82,10 +82,12 @@ def ensure_schema_compatibility():
         },
         "class_sessions": {
             "training_batch_id": "INTEGER REFERENCES training_batches(id)",
+            "tracks_attendance": "BOOLEAN NOT NULL DEFAULT TRUE",
         },
         "scheduled_classes": {
             "provider": "VARCHAR(16) NOT NULL DEFAULT 'ekeekrta'",
             "meeting_url": "VARCHAR(2048)",
+            "record_to_drive": "BOOLEAN NOT NULL DEFAULT FALSE",
             "training_batch_id": "INTEGER REFERENCES training_batches(id)",
         },
     }

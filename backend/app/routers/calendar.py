@@ -102,7 +102,8 @@ def events(
         id=f"scheduled-{plan.id}", kind="class", title=plan.title,
         course_id=course.id, course_name=course.name, course_code=course.code,
         starts_at=utc(plan.starts_at), provider=plan.provider,
-        meeting_url=plan.meeting_url if user.role in (UserRole.student, UserRole.faculty) else None,
+        meeting_url=(plan.meeting_url if user.role in (UserRole.student, UserRole.faculty)
+                     and (not plan.session_id or not plan.session.ended_at) else None),
         ended_at=utc(plan.session.ended_at) if plan.session_id and plan.session.ended_at else None,
         status="ended" if plan.session_id and plan.session.ended_at else "started" if plan.session_id else "scheduled",
     ) for plan, course in plans)

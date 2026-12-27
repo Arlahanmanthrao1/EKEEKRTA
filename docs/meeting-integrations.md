@@ -21,3 +21,15 @@ For the production backend, the full callbacks begin with `https://smart-virtual
 2. Schedule a meeting for an existing course or batch and check the date and provider on the schedule.
 3. Sign in as an enrolled learner and open the provider link. Check that a learner from another batch cannot see it.
 4. Disconnect the account and confirm that new classes require reconnecting while existing scheduled links remain available.
+
+
+## Record training batch classes
+
+The institution administrator connects Google Meet or Zoom under **Integrations**. Use the same provider account email as the trainer’s connected Google Drive email for classes that will be recorded. Each service requires its own authorization. Enable the Google Meet API and add `https://www.googleapis.com/auth/meetings.space.settings` to **Google Auth Platform → Data Access** for the Meet OAuth project. Reconnect existing Google Meet accounts to grant the additional scope.
+
+In the batch, select Google Meet or Zoom and check **Record and save to Google Drive**. Select a batch Drive folder before scheduling a Zoom recording. Google Meet requires an eligible organizer account and recording permission. The organizer’s Drive receives the MP4 in **My Drive → Meet Recordings**. Zoom requires an eligible licensed host with cloud recording enabled. When Zoom finishes processing, download the MP4 and use **Upload recording to Drive** on the scheduled class. The Google Picker uploads directly to the batch folder.
+
+Use **Choose recording from My Drive** to attach an existing video, then confirm sharing. Learners can watch it under **Learning → Recorded Classes**. Attaching the recording closes the external class in the batch schedule without adding attendance records or changing attendance percentages.
+
+- [Google Meet space recording settings](https://developers.google.com/workspace/meet/api/reference/rest/v2/spaces#RecordingConfig)
+- [Zoom Meetings API](https://developers.zoom.us/docs/api/meetings/)

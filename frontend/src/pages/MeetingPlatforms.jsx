@@ -20,14 +20,19 @@ export function useMeetingProviders() {
   return { connections, error, refresh: () => setReload(count => count + 1) };
 }
 
-export function MeetingProviderFields({ form, setForm, busy }) {
+export function MeetingProviderFields({ form, setForm, busy, batch }) {
   const { connections, error } = useMeetingProviders();
   const { user } = useAuth();
   const training = user?.institution?.institution_type === "training_institution";
   const active = connections.filter(row => row.configured && row.connected);
+  const selected = active.find(row => row.provider === form.provider);
+  const showRecording = training && batch && ["google_meet", "zoom"].includes(form.provider);
+  const recordingProblem = !selected?.drive_connected ? "Connect your Google Drive in Integrations."
+    : !selected.drive_email_matches ? "Ask your administrator to connect this meeting platform using the same email as your Drive."
+    : form.provider === "zoom" && !batch.recording_folder_configured ? "Choose a Drive folder for this batch first." : "";
   return <>
     <label className="field-label">Meeting platform
-      <select className="field" value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value })} disabled={busy}>
+      <select className="field" value={form.provider} onChange={event => setForm({ ...form, provider: event.target.value, record_to_drive: false })} disabled={busy}>
         <option value="ekeekrta">Ekeekrta Meet</option>
         {active.map(row => <option key={row.provider} value={row.provider}>{meetingNames[row.provider]}</option>)}
       </select>
@@ -35,6 +40,16 @@ export function MeetingProviderFields({ form, setForm, busy }) {
         : <a href="/faculty/integrations">Manage connected accounts</a>}</small>
     </label>
     {error && <p className="footnote" role="status">External meeting accounts could not load. Ekeekrta Meet is available.</p>}
+    {showRecording && <div className="recording-folder-controls">
+      <label className="check-row">
+        <input type="checkbox" checked={Boolean(form.record_to_drive)} disabled={busy || Boolean(recordingProblem)}
+          onChange={event => setForm({ ...form, record_to_drive: event.target.checked })} />
+        Record and save to Google Drive
+      </label>
+      {recordingProblem ? <small>{recordingProblem}</small> : <small>{form.provider === "google_meet"
+        ? "An eligible host starts the recording by joining. Google saves it to the organizer’s Meet Recordings folder. Attach it to the class afterward."
+        : "Zoom records to its cloud first. Download the finished MP4 and upload it to this batch’s Drive folder from the class card."}</small>}
+    </div>}
     {form.provider === "zoom" && <label className="field-label">Duration (minutes)
       <input className="field" type="number" min={15} max={480} value={form.duration_minutes} disabled={busy} required
         onChange={event => setForm({ ...form, duration_minutes: Number(event.target.value) })} />
@@ -57,7 +72,23 @@ export default function MeetingPlatforms({ canConnect, training }) {
     {canConnect ? <ConnectedPlatforms /> : <p>{training
       ? "Training institution administrators connect meeting accounts. Trainers select a connected provider when scheduling."
       : "Faculty connect their own meeting accounts."}</p>}
+    {!canConnect && training && <TrainerMeetingStatus />}
   </section>;
+}
+
+function TrainerMeetingStatus() {
+  const { connections, error } = useMeetingProviders();
+  if (error) return <p className="error-banner" role="alert">{error}</p>;
+  if (!connections.length) return <p role="status">Loading meeting providers…</p>;
+  return <ul>{connections.map(row => <PlatformRow key={row.provider} provider={row.provider}
+    text={!row.configured ? "Provider setup is required."
+      : !row.connected ? "Ask your institution administrator to connect this platform."
+      : row.drive_email_matches ? "The meeting account matches your Google Drive."
+      : row.drive_connected ? "The meeting account must match your Google Drive email to schedule recordings."
+      : "Connect Google Drive below to schedule recordings."}
+    action={<span className={row.connected && row.configured ? "pill pill-success" : "pill pill-muted"}>
+      {row.connected && row.configured ? "Connected" : "Setup required"}
+    </span>} />)}</ul>;
 }
 
 function PlatformRow({ provider, text, action }) {

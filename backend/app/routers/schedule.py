@@ -29,6 +29,7 @@ class ScheduleCreate(BaseModel):
     starts_at: AwareDatetime
     provider: Literal["ekeekrta", "google_meet", "zoom"] = "ekeekrta"
     duration_minutes: int = Field(default=60, ge=15, le=480)
+    record_to_drive: bool = False
 
     @field_validator("starts_at")
     @classmethod
@@ -54,7 +55,8 @@ def plan_data(plan):
             "training_batch_id": plan.training_batch_id, "title": plan.title,
             "course_name": plan.course.name, "course_code": plan.course.code,
             "starts_at": as_utc(plan.starts_at), "session_id": plan.session_id, "status": status,
-            "provider": plan.provider, "meeting_url": plan.meeting_url if status == "scheduled" else None}
+            "provider": plan.provider, "meeting_url": plan.meeting_url if status == "scheduled" else None,
+            "record_to_drive": plan.record_to_drive}
 
 
 @router.get("")
@@ -101,10 +103,15 @@ def create_plan(payload: ScheduleCreate, db: Session = Depends(get_db), user=Dep
     ).first()
     if duplicate:
         raise HTTPException(409, "This course already has a class at that date and time")
+    if payload.record_to_drive:
+        if not batch or payload.provider == "ekeekrta":
+            raise HTTPException(422, "Select Google Meet or Zoom in a training batch to schedule a Drive recording")
+        if payload.provider == "zoom" and not batch.recording_drive_folder_id:
+            raise HTTPException(409, "Choose a Drive folder for this batch before scheduling a Zoom recording")
     meeting_url = None
     if payload.provider != "ekeekrta":
         meeting_url = create_meeting(db, user, payload.provider, payload.title,
-                                     payload.starts_at, payload.duration_minutes)
+                                     payload.starts_at, payload.duration_minutes, record_to_drive=payload.record_to_drive)
     plan = ScheduledClass(**payload.model_dump(exclude={"duration_minutes"}), meeting_url=meeting_url)
     db.add(plan)
     db.commit()

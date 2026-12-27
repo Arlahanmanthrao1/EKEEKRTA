@@ -28,7 +28,7 @@ from app.models.course import Course, Enrollment
 from app.models.institution import InstitutionType
 from app.models.quiz import Quiz, QuizAttempt
 from app.models.scheduled_class import ScheduledClass
-from app.routers.schedule import plan_data
+from app.routers.schedule import as_utc, plan_data
 from app.models.training import (TrainingBatch, TrainingBatchEnrollment, TrainingCertificate,
                                  TrainingLesson, TrainingLessonCompletion, TrainingModule)
 from app.models.user import User, UserRole
@@ -74,7 +74,7 @@ def _batch(db: Session, user: User, batch_id: int, manage: bool = False, lock: b
 
 def _completed_classes():
     return and_(ClassSession.training_batch_id == TrainingBatch.id, ClassSession.course_id == TrainingBatch.course_id,
-                ClassSession.ended_at.is_not(None))
+                ClassSession.ended_at.is_not(None), ClassSession.tracks_attendance.is_(True))
 
 
 @router.get("/attendance")
@@ -551,7 +551,9 @@ def learner_recordings(response: Response, before: int | None = Query(None, gt=0
     allowed = _batch_query(db, user).with_entities(TrainingBatch.id)
     query = db.query(AILectureRecording, ClassSession, TrainingBatch, ScheduledClass.title).join(
         ClassSession, ClassSession.id == AILectureRecording.session_id).join(
-        TrainingBatch, _completed_classes()).outerjoin(
+        TrainingBatch, and_(ClassSession.training_batch_id == TrainingBatch.id,
+                            ClassSession.course_id == TrainingBatch.course_id,
+                            ClassSession.ended_at.is_not(None))).outerjoin(
         ScheduledClass, ScheduledClass.session_id == ClassSession.id).filter(
         TrainingBatch.id.in_(allowed), AILectureRecording.institution_id == TrainingBatch.institution_id,
         AILectureRecording.course_id == TrainingBatch.course_id,
@@ -578,13 +580,50 @@ def attach_drive_recording(batch_id: int, session_id: int, payload: DriveRecordi
     if (not session or session.training_batch_id != batch.id or session.course_id != batch.course_id
             or not session.ended_at):
         raise HTTPException(404, "Ended batch class was not found")
+    file, owner_email = _drive_file_for_trainer(db, user, batch, payload.file_id)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
+    return _save_drive_recording(db, user, batch, session, file, owner_email)
+
+
+@router.put("/batches/{batch_id}/scheduled-classes/{plan_id}/drive-recording")
+def attach_scheduled_drive_recording(batch_id: int, plan_id: int, payload: DriveRecordingIn,
+                                     db: Session = Depends(get_db),
+                                     user: User = Depends(require_roles(UserRole.faculty))):
+    if not payload.permissions_confirmed:
+        raise HTTPException(422, "Confirm permission to share this recording with the batch")
+    batch = _batch(db, user, batch_id, manage=True)
+    plan = db.query(ScheduledClass).filter_by(id=plan_id, training_batch_id=batch.id,
+                                             course_id=batch.course_id).first()
+    if not plan or plan.provider == "ekeekrta" or plan.cancelled_at:
+        raise HTTPException(404, "External batch class was not found")
+    now = datetime.now(timezone.utc)
+    if as_utc(plan.starts_at) >= now:
+        raise HTTPException(409, "Attach the recording after the class has taken place")
+    file, owner_email = _drive_file_for_trainer(db, user, batch, payload.file_id)
+    batch = _batch(db, user, batch_id, manage=True, lock=True)
+    plan = db.query(ScheduledClass).filter_by(id=plan_id, training_batch_id=batch.id,
+        course_id=batch.course_id, cancelled_at=None).populate_existing().with_for_update().first()
+    if not plan:
+        raise HTTPException(404, "External batch class was not found")
+    if not plan.session_id:
+        session = ClassSession(course_id=batch.course_id, training_batch_id=batch.id,
+            jitsi_room_id=f"external-{uuid4().hex}", scheduled_at=plan.starts_at, ended_at=now,
+            tracks_attendance=False, fullscreen_required=False)
+        db.add(session)
+        db.flush()
+        plan.session_id = session.id
+    return _save_drive_recording(db, user, batch, db.get(ClassSession, plan.session_id), file, owner_email)
+
+
+def _drive_file_for_trainer(db, user, batch, file_id):
     try:
         connection = recording_drive_connection(db, user.id, batch.institution_id)
-        file = validate_recording_file(db, connection, payload.file_id)
-        owner_email = connection.google_email
+        return validate_recording_file(db, connection, file_id), connection.google_email
     except DriveUploadError as error:
         raise HTTPException(422, str(error).replace("_", " ")) from None
-    batch = _batch(db, user, batch_id, manage=True, lock=True)
+
+
+def _save_drive_recording(db, user, batch, session, file, owner_email):
     item = db.query(AILectureRecording).filter_by(session_id=session.id).with_for_update().first()
     if item and (item.institution_id != batch.institution_id or item.course_id != batch.course_id
                  or (not item.deleted_at and (item.status != "drive_attached" or item.drive_owner_id != user.id))):
@@ -644,6 +683,7 @@ def batch_classes(batch_id: int, db: Session = Depends(get_db), user: User = Dep
     return {
         "recording_upload_available": not os.getenv("VERCEL") and user.role in (UserRole.admin, UserRole.faculty),
         "recording_folder_configured": bool(batch.recording_drive_folder_id) if user.role == UserRole.faculty else False,
+        "recording_folder_id": batch.recording_drive_folder_id if user.role == UserRole.faculty else None,
         "scheduled": [plan_data(row) for row in plans],
         "sessions": [{"id": row.id, "course_id": row.course_id,
                       "training_batch_id": row.training_batch_id,
@@ -768,7 +808,8 @@ def _progress(db: Session, batch: TrainingBatch, student: User) -> dict:
         TrainingBatchEnrollment, and_(TrainingBatchEnrollment.batch_id == batch.id,
                                       TrainingBatchEnrollment.student_id == student.id),
     ).filter(ClassSession.training_batch_id == batch.id, ClassSession.course_id == batch.course_id,
-             ClassSession.ended_at.is_not(None), ClassSession.scheduled_at >= TrainingBatchEnrollment.enrolled_at).all()]
+             ClassSession.ended_at.is_not(None), ClassSession.tracks_attendance.is_(True),
+             ClassSession.scheduled_at >= TrainingBatchEnrollment.enrolled_at).all()]
     attended = db.query(func.count(func.distinct(Attendance.session_id))).filter(
         Attendance.student_id == student.id, Attendance.session_id.in_(session_ids), Attendance.present.is_(True)).scalar() if session_ids else 0
     rates = {
