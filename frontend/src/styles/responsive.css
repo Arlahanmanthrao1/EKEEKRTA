@@ -1,0 +1,86 @@
+/* Shared portal sizing and controls across institution roles. */
+.portal-skip { position: fixed; z-index: 30; top: 10px; left: 10px; padding: 12px 16px; background: var(--surface); color: var(--blue); transform: translateY(-160%); }
+.portal-skip:focus { transform: none; }
+.portal-menu-toggle, .home-menu-toggle { display: none; }
+.portal-brand { min-width: 0; max-width: 100%; flex-shrink: 1; }
+.portal-brand .institution-heading { overflow: hidden; }
+.portal-topbar .search-box { margin-inline-start: auto; margin-inline-end: 0; }
+.portal-topbar .search-box:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.portal-content :is(.card, .section, .content-stack, .content-grid, .form-grid, .field-label, .field, .section-title-row > *, .batch-workspace-main, .batch-workspace-side) { min-inline-size: 0; }
+.portal-content :is(.field, pre, video, iframe, img) { max-inline-size: 100%; }
+.portal-content :is(h1, h2, h3, .empty-state, .error-banner, .success-banner, a, .btn) { overflow-wrap: anywhere; }
+.portal-content :is(.section-title-row, .hero-actions) { flex-wrap: wrap; }
+.portal-content :is(.ledger-wrap, .mapping-table-wrap) { max-inline-size: 100%; overflow-x: auto; }
+.portal-content .ledger :is(th, td) { overflow-wrap: anywhere; }
+.portal-content .ledger .person-initial { flex: none; }
+.portal-content :is(.ledger-wrap, .mapping-table-wrap, .student-top-nav):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.calendar-description, .calendar-note, .calendar-agenda-item p, .calendar-event-type, .calendar-more { color: var(--ink-muted); }
+.calendar-weekdays, .calendar-day:disabled { background: var(--surface-soft); color: var(--ink-muted); }
+.calendar-day.selected, .calendar-day:not(:disabled):hover { background: var(--blue-soft); }
+.calendar-agenda-item a, .calendar-mobile-count { color: var(--blue); }
+
+@media (max-width: 1100px) {
+  .portal-content :is(.programming-layout, .data-exchange-layout) { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 820px) {
+  .portal-main { width: 100%; margin-left: 0; }
+  .portal-sidebar, .portal-sidebar.sidebar-open { width: min(340px, calc(100% - 44px)); padding: 18px 16px max(16px, env(safe-area-inset-bottom)); }
+  .portal-sidebar:not(.sidebar-open) { display: none; }
+  .portal-sidebar .portal-nav { min-height: 0; overscroll-behavior: contain; }
+  .portal-sidebar .sidebar-collapse-toggle { width: 44px; height: 44px; }
+  .portal-topbar, .student-portal-topbar { height: auto; min-height: 64px; flex-wrap: wrap; gap: 6px 12px; padding: 8px 16px; }
+  .portal-menu-toggle { display: grid; place-items: center; flex: none; width: 44px; height: 44px; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 10px; }
+  .portal-menu-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .portal-topbar .portal-brand, .student-portal-topbar .portal-brand { flex: 1 1 0; max-width: none; }
+  .student-portal-topbar .institution-heading strong { max-width: none; }
+  .portal-topbar .search-box, .student-portal-topbar .search-box { order: 3; display: flex; flex: 1 0 100%; min-height: 44px; font-size: 1rem; }
+  .student-top-nav { margin: 0; }
+  .student-top-nav a { display: flex; align-items: center; min-height: 44px; }
+  .portal-content { padding: 24px clamp(12px, 3.2vw, 24px) 56px; }
+  .portal-content .btn { min-height: 44px; }
+  .portal-content .field { min-height: 44px; font-size: 1rem; }
+  .portal-content .panel-card { padding: clamp(14px, 3vw, 22px); }
+  .portal-content :is(.ledger-wrap, .mapping-table-wrap) .ledger { min-inline-size: 480px; }
+  .portal-content .mapping-table-wrap .ledger { min-inline-size: 720px; }
+}
+
+@media (max-width: 560px) {
+  .portal-content .page-heading { margin-bottom: 18px; }
+  .portal-content .page-heading h1 { font-size: clamp(1.35rem, 6vw, 1.75rem); }
+  .portal-content .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .portal-content :is(.stats-grid, .training-attendance-grid) .stat-card { padding: 12px; min-height: 0; }
+  .portal-content .stat-value { margin-top: 12px; font-size: clamp(1.4rem, 6vw, 2rem); }
+  .home-nav-wrap { gap: 10px; }
+  .home-menu-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; min-height: 44px; padding: 8px 12px; border: 1px solid var(--home-line); border-radius: 10px; background: #fff; color: var(--home-ink); font-weight: 600; }
+  .home-header nav { order: 3; gap: 4px 12px; }
+  .home-header nav[data-open="false"] { display: none; }
+  .home-header nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  .home-auth, .home-actions { width: 100%; gap: 8px; }
+  .home-auth .home-button, .home-actions .home-button { min-height: 44px; flex: 1 1 135px; text-align: center; }
+  .home-hero { padding-block: 34px; }
+  .registration-steps li { overflow-wrap: anywhere; }
+  .brand-login .login-art { padding: 20px; gap: 14px; }
+  .brand-login .login-art h1 { font-size: clamp(1.5rem, 6vw, 2rem); }
+  .brand-login .login-panel { padding: 24px 18px 44px; }
+  .login-form .field { min-height: 44px; font-size: 1rem; }
+  .login-form .btn { min-height: 44px; }
+}
+
+/* In short layouts keep media controls in one scrollable row and the exit fixed beside it. */
+.classroom-page.empty-classroom { height: auto; }
+.classroom-page.empty-classroom p { max-width: 42ch; color: var(--room-muted); }
+.classroom-page .classroom-content, .classroom-page .classroom-stage { min-inline-size: 0; }
+.classroom-page .classroom-toolbox { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+@media (max-width: 540px), (max-height: 480px) and (orientation: landscape) {
+  .classroom-page .classroom-tools { display: flex; flex-wrap: nowrap; justify-content: flex-start; min-width: 0; max-width: 100%; overflow-x: auto; padding: 3px; scrollbar-width: thin; }
+  .classroom-page .classroom-tool-group { display: flex; flex: 0 0 auto; gap: 4px; min-width: 0; }
+  .classroom-page .classroom-tool-group + .classroom-tool-group { padding-inline-start: 5px; }
+  .classroom-page .classroom-tool-group .classroom-tool { min-width: 64px; width: 64px; max-width: 64px; min-height: 48px; }
+  .classroom-page .classroom-leave-group { align-items: center; }
+  .classroom-page .classroom-controls { min-inline-size: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .portal-main, .portal-sidebar, .sidebar-collapse-toggle .ui-icon { transition: none; }
+}

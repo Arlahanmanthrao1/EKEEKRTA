@@ -1,5 +1,7 @@
 import { useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { dashboardPath } from "../components/dashboard/navigation";
 import Classroom from "../components/classroom/classroom";
 import { participantInitials } from "../components/classroom/ParticipantsPanel";
 import Icon from "../components/classroom/ClassroomIcon";
@@ -10,21 +12,22 @@ export default function ClassroomPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const session = location.state;
-  const dashboard = session?.isFaculty ? "/faculty" : "/student";
+  const { user } = useAuth();
+  const dashboard = dashboardPath(user.role);
   const leaveClassroom = useCallback(() => {
-    if (location.key === "default") navigate(dashboard, { replace: true });
+    if (!session || location.key === "default") navigate(dashboard, { replace: true });
     else navigate(-1);
-  }, [dashboard, location.key, navigate]);
+  }, [dashboard, location.key, navigate, session]);
   usePageTitle(session?.courseName ? `${session.courseName} — ${brand.meetName}` : brand.meetName);
 
   if (!session) {
     return (
-      <div className="empty-classroom">
+      <main className="classroom-page empty-classroom">
         <span className="classroom-state-icon"><Icon name="video" size={24} /></span>
         <h1>No active class session</h1>
         <p>To open {brand.meetName}, join or start a live class from your dashboard.</p>
         <button className="btn btn-primary" onClick={leaveClassroom}>Back to dashboard</button>
-      </div>
+      </main>
     );
   }
 

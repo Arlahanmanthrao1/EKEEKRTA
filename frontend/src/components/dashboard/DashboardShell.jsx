@@ -30,6 +30,7 @@ const paths = {
   check: <><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></>,
   clock: <><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></>,
   chevron: <path d="m15 18-6-6 6-6"/>,
+  menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
   code: <><path d="m8 9-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></>,
   settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3V9.6h.1A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.2.38.6.76 1 1 .35.2.72.34 1.1.4h.1v4h-.1A1.7 1.7 0 0 0 19.4 15Z"/></>,
 };
@@ -66,6 +67,9 @@ export default function DashboardShell({ user, title, roleLabel, onLogout, searc
   const page = activePage || routeParams.page || "dashboard";
   const { pathname } = useLocation();
   const mainRef = useRef(null);
+  const mobileToggleRef = useRef(null);
+  const sidebarCloseRef = useRef(null);
+  const sidebarRef = useRef(null);
   const allNavItems = navigationFor(user.role, user.institution?.institution_type);
   const studentSections = studentSectionsFor(user.institution?.institution_type);
   const studentSection = user.role === "student" ? studentSectionForPage(page, user.institution?.institution_type) : null;
@@ -90,11 +94,48 @@ export default function DashboardShell({ user, title, roleLabel, onLogout, searc
 
   useEffect(() => {
     setMobileNavOpen(false);
-    onSearch?.("");
     window.scrollTo({ top: 0, behavior: "instant" });
     mainRef.current?.focus({ preventScroll: true });
-    document.title = pageTitle(currentPage?.label || "Dashboard", user.institution?.name || title);
-  }, [pathname, currentPage?.label, title, user.institution?.name, onSearch]);
+  }, [pathname]);
+
+  useEffect(() => {
+    onSearch?.("");
+  }, [pathname, onSearch]);
+
+  const pageLabel = currentPage?.label || title;
+  useEffect(() => {
+    document.title = pageTitle(pageLabel, user.institution?.name || title);
+  }, [pageLabel, title, user.institution?.name]);
+
+  function closeMobileMenu() {
+    setMobileNavOpen(false);
+    requestAnimationFrame(() => mobileToggleRef.current?.focus());
+  }
+
+  useEffect(() => {
+    if (!compactLayout || !mobileNavOpen) return;
+    sidebarCloseRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [compactLayout, mobileNavOpen]);
+
+  function handleSidebarKey(event) {
+    if (!compactLayout || !mobileNavOpen) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMobileMenu();
+    } else if (event.key === "Tab") {
+      const controls = sidebarRef.current.querySelectorAll("a[href], button:not([disabled])");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if ((event.shiftKey && document.activeElement === first) ||
+          (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+  }
 
   const sidebarOpen = compactLayout ? mobileNavOpen : !sidebarCollapsed;
   const toggleSidebar = () => {
@@ -104,8 +145,15 @@ export default function DashboardShell({ user, title, roleLabel, onLogout, searc
 
   return (
     <div className={`portal-shell ${!compactLayout && sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
-      <aside id="portal-navigation" className={`portal-sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
-        <div className="sidebar-header"><Link className="platform-home sidebar-platform" to={dashboardPath(user.role)}><BrandLogo /></Link><button className="sidebar-collapse-toggle" type="button" onClick={toggleSidebar} aria-label={`${sidebarOpen ? "Close" : "Open"} left menu`} aria-controls="portal-navigation" aria-expanded={sidebarOpen}><Icon name="chevron" /></button></div>
+      <a className="portal-skip" tabIndex={compactLayout && mobileNavOpen ? -1 : undefined} href="#portal-content" onClick={event => {
+        event.preventDefault();
+        mainRef.current?.focus();
+      }}>Skip to content</a>
+      <aside ref={sidebarRef} id="portal-navigation" className={`portal-sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}
+        role={compactLayout && mobileNavOpen ? "dialog" : undefined}
+        aria-modal={compactLayout && mobileNavOpen ? true : undefined}
+        aria-label="Dashboard navigation" onKeyDown={handleSidebarKey}>
+        <div className="sidebar-header"><Link className="platform-home sidebar-platform" to={dashboardPath(user.role)}><BrandLogo /></Link><button ref={sidebarCloseRef} className="sidebar-collapse-toggle" type="button" onClick={compactLayout ? closeMobileMenu : toggleSidebar} aria-label={`${sidebarOpen ? "Close" : "Open"} left menu`} aria-controls="portal-navigation" aria-expanded={sidebarOpen}><Icon name={compactLayout ? "close" : "chevron"} /></button></div>
         <div className="profile-block">
           <div className="avatar">{initials}</div>
           <div><strong>{user.name}</strong><span>{user.department || roleLabel}</span></div>
@@ -113,29 +161,33 @@ export default function DashboardShell({ user, title, roleLabel, onLogout, searc
         {studentSection && <div className="sidebar-context-title"><span>{studentSection.label}</span></div>}
         <nav className="portal-nav" aria-label="Dashboard sections">
           {navItems.map((item) => (
-            <NavLink key={item.id} to={dashboardPath(user.role, item.id)} end onClick={() => setMobileNavOpen(false)} title={sidebarOpen ? undefined : item.label}>
+            <NavLink key={item.id} to={dashboardPath(user.role, item.id)} end onClick={() => { if (compactLayout) closeMobileMenu(); }} aria-label={item.label} title={sidebarOpen ? undefined : item.label}>
               <Icon name={item.icon} /><span>{item.label}</span>
             </NavLink>
           ))}
         </nav>
-        <button className="sidebar-logout" onClick={onLogout} title={sidebarOpen ? undefined : "Sign out"}><Icon name="logout" /><span>Sign out</span></button>
+        <button className="sidebar-logout" onClick={onLogout} aria-label="Sign out" title={sidebarOpen ? undefined : "Sign out"}><Icon name="logout" /><span>Sign out</span></button>
       </aside>
-      {compactLayout && mobileNavOpen && <button className="sidebar-backdrop" type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close left menu" />}
+      {compactLayout && mobileNavOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={closeMobileMenu} />}
 
-      <div className="portal-main">
+      <div className="portal-main" inert={compactLayout && mobileNavOpen ? "" : undefined}>
         <header className={`portal-topbar ${user.role === "student" ? "student-portal-topbar" : ""}`}>
+          <button ref={mobileToggleRef} className="portal-menu-toggle" type="button" onClick={toggleSidebar}
+            aria-label="Open left menu" aria-controls="portal-navigation" aria-expanded={mobileNavOpen}>
+            <Icon name="menu" />
+          </button>
           <Link className="portal-brand" to={dashboardPath(user.role)}>{user.institution?.logo_url && !institutionLogoFailed ? <img className="institution-brand-logo" src={user.institution.logo_url} alt={`${institutionName} logo`} referrerPolicy="no-referrer" onError={() => setInstitutionLogoFailed(true)} /> : <span className="institution-fallback-logo" aria-hidden="true">{institutionInitials || "IN"}</span>}<span className="institution-heading"><strong>{institutionName}</strong><small>{roleLabel}</small></span></Link>
           {user.role === "student" && <nav className="student-top-nav" aria-label="Student portal areas">{studentSections.map(section => <Link key={section.id} to={dashboardPath("student", section.entry)} className={studentSection?.id === section.id ? "active" : ""} aria-current={studentSection?.id === section.id ? "location" : undefined}>{section.label}</Link>)}</nav>}
           {onSearch && (
             <label className="search-box">
               <Icon name="search" size={18} />
-              <input value={searchValue} onChange={(event) => onSearch(event.target.value)} placeholder={searchPlaceholder || "Search…"} />
+              <input type="search" aria-label={searchPlaceholder || "Search this page"} value={searchValue} onChange={(event) => onSearch(event.target.value)} placeholder={searchPlaceholder || "Search…"} />
             </label>
           )}
           <div className="top-avatar">{initials}</div>
         </header>
-        <main className="portal-content" ref={mainRef} tabIndex={-1}>
-          {page !== "dashboard" && <div className="page-heading"><p className="section-eyebrow">{roleLabel}</p><h1>{currentPage?.label}</h1></div>}
+        <main id="portal-content" className="portal-content" ref={mainRef} tabIndex={-1}>
+          {page !== "dashboard" && currentPage && <div className="page-heading"><p className="section-eyebrow">{roleLabel}</p><h1>{currentPage.label}</h1></div>}
           {children}
         </main>
       </div>

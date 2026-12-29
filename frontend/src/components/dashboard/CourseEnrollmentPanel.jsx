@@ -69,7 +69,7 @@ export default function CourseEnrollmentPanel({ course }) {
               <button className="btn btn-danger" disabled={removing} onClick={remove}>{removing ? "Removing…" : "Confirm removal"}</button></div>
           </div>}
           {!students.length && !error && <p className="footnote">No students are enrolled in this course.</p>}
-          {!!students.length && <div className="ledger-wrap"><table className="ledger"><thead><tr><th>Student</th><th>Email</th><th>Department</th><th>Action</th></tr></thead>
+          {!!students.length && <div className="ledger-wrap" tabIndex={0} role="region" aria-label="Scrollable table"><table className="ledger"><thead><tr><th>Student</th><th>Email</th><th>Department</th><th>Action</th></tr></thead>
             <tbody>{students.map((student) => <tr key={student.id}><td>{student.name}</td><td>{student.email}</td><td>{student.department || "—"}</td>
               <td><button className="btn btn-ghost" disabled={removing || !!pending} aria-label={`Remove ${student.name} from ${course.name}`}
                 onClick={() => { setPending(student); setError(""); setSuccess(""); }}>Remove from course</button></td></tr>)}</tbody></table></div>}

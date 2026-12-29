@@ -31,6 +31,7 @@ import CourseIntegrations from "./pages/CourseIntegrations";
 import RecordedClasses from "./pages/RecordedClasses";
 import DataExchangePage from "./pages/DataExchangePage";
 import { ThemeProvider } from "./context/ThemeContext";
+import "./styles/responsive.css";
 
 function DashboardRouter() {
   const { user } = useAuth();

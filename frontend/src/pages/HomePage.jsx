@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { BrandMark } from "../branding/Brand";
 import "../styles/home.css";
@@ -19,6 +19,8 @@ const principles = [
 ];
 
 export default function HomePage({ dashboard }) {
+  const [navOpen, setNavOpen] = useState(false);
+  const navToggle = useRef(null);
   useEffect(() => {
     document.title = "Ekeekrta LMS | Learning platform for universities and training institutions";
     const canonical = document.createElement("link");
@@ -33,9 +35,20 @@ export default function HomePage({ dashboard }) {
   return <div className="public-home" id="home">
     <a className="home-skip" href="#home-main">Skip to content</a>
     <header className="home-header">
-      <div className="home-nav-wrap home-width">
+      <div className="home-nav-wrap home-width" onKeyDown={event => {
+        if (event.key === "Escape" && navOpen) {
+          setNavOpen(false);
+          navToggle.current?.focus();
+        }
+      }}>
         <a className="home-brand" href="#home" aria-label="Ekeekrta LMS home"><BrandMark size={38} /> EKEEKRTA</a>
-        <nav aria-label="Main navigation">{navigation.map(([id, label]) => <a key={id} href={"#" + id}>{label}</a>)}</nav>
+        <button ref={navToggle} className="home-menu-toggle" type="button" onClick={() => setNavOpen(open => !open)}
+          aria-controls="home-main-navigation" aria-expanded={navOpen}>
+          <span aria-hidden="true">{navOpen ? "×" : "☰"}</span> Menu
+        </button>
+        <nav id="home-main-navigation" data-open={navOpen} aria-label="Main navigation">
+          {navigation.map(([id, label]) => <a key={id} href={"#" + id} onClick={() => setNavOpen(false)}>{label}</a>)}
+        </nav>
         <div className="home-auth">
           <Link className="home-button home-button-secondary" to={login}>{loginLabel}</Link>
           <Link className="home-button home-button-primary" to="/register-institution">Register Your Institution</Link>
