@@ -1,0 +1,89 @@
+/* Course catalog cards share the portal theme and grow for longer titles. */
+.faculty-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr));
+  gap: clamp(14px, 2vw, 22px);
+}
+.faculty-catalog-card {
+  --catalog-accent: #1d51aa;
+  --catalog-cover: #e6efff;
+  --catalog-line: #a4bfee;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.faculty-catalog-card[data-tone="elective"] { --catalog-accent: #5635a3; --catalog-cover: #f0eaff; --catalog-line: #c1adee; }
+.faculty-catalog-card[data-tone="training"] { --catalog-accent: #096752; --catalog-cover: #e1f5ee; --catalog-line: #8bc8b6; }
+:root[data-theme="dark"] .faculty-catalog-card { --catalog-accent: #b4d0ff; --catalog-cover: #1d355a; --catalog-line: #5377a8; }
+:root[data-theme="dark"] .faculty-catalog-card[data-tone="elective"] { --catalog-accent: #dacbff; --catalog-cover: #382955; --catalog-line: #7761a2; }
+:root[data-theme="dark"] .faculty-catalog-card[data-tone="training"] { --catalog-accent: #a7e7d4; --catalog-cover: #193f39; --catalog-line: #477f73; }
+.faculty-catalog-card:is(:hover, :focus-within) { border-color: var(--catalog-line); box-shadow: 0 10px 26px color-mix(in srgb, var(--catalog-accent) 13%, transparent); }
+.faculty-catalog-cover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: clamp(64px, 6.5vw, 96px);
+  padding: 12px clamp(14px, 1.5vw, 20px);
+  border-radius: 17px 17px 0 0;
+  color: var(--catalog-accent);
+  background: repeating-radial-gradient(circle at 100% 140%, transparent 0 21px,
+    color-mix(in srgb, var(--catalog-line) 46%, transparent) 22px 23px, transparent 24px 36px), var(--catalog-cover);
+}
+.faculty-catalog-emblem {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 42px;
+  block-size: 42px;
+  border: 1px solid var(--catalog-line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.faculty-catalog-type {
+  border: 1px solid var(--catalog-line);
+  border-radius: 999px;
+  padding: 4px 9px;
+  background: var(--catalog-cover);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.faculty-catalog-body { flex: 1; padding: 14px clamp(14px, 1.5vw, 20px) 12px; }
+.faculty-catalog-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; color: var(--ink-muted); font-size: .78rem; }
+.faculty-catalog-code { color: var(--catalog-accent); font-family: var(--font-mono); font-weight: 650; }
+.faculty-catalog-body h2 { margin: 5px 0 0; font-size: clamp(1.12rem, 1.6vw, 1.4rem); letter-spacing: -.025em; line-height: 1.2; }
+.faculty-catalog-cohort { margin: 6px 0 0; color: var(--ink-muted); font-size: .82rem; line-height: 1.45; overflow-wrap: anywhere; }
+.faculty-catalog-footer { padding: 0 clamp(14px, 1.5vw, 20px); }
+.faculty-catalog-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding-bottom: 10px; color: var(--ink-muted); font-size: .79rem; }
+.faculty-catalog-meta span { display: inline-flex; align-items: center; gap: 6px; }
+.faculty-catalog-meta svg { color: var(--catalog-accent); }
+.faculty-catalog-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 46px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
+  color: var(--catalog-accent);
+  text-decoration: none;
+  font-size: .86rem;
+  font-weight: 700;
+}
+.faculty-catalog-link span { font-size: 1.15rem; line-height: 1; }
+.faculty-catalog-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.faculty-catalog-link:focus-visible { outline: 2px solid var(--catalog-accent); outline-offset: 3px; }
+@media (max-width: 560px) {
+  .faculty-catalog-card { aspect-ratio: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .faculty-catalog-card { transition: none; }
+}

@@ -7,6 +7,38 @@ import { useAuth } from "../context/AuthContext";
 import { BrandLoading } from "../branding/Brand";
 import { TrainingAttendance } from "../components/dashboard/TrainingAttendance";
 import "../styles/dashboard.css";
+import "../styles/faculty-catalog.css";
+
+function FacultyCourseCard({ course, assignmentCount, isTraining }) {
+  const type = isTraining ? "Training program" : course.course_type === "non_academic" ? "Non-academic" : "Academic";
+  const tone = isTraining ? "training" : course.course_type === "non_academic" ? "elective" : "academic";
+  const cohort = [course.program, course.semester_number && `Semester ${course.semester_number}`,
+    course.batch, course.section && `Section ${course.section}`].filter(Boolean);
+  const department = course.department || (isTraining ? "Domain not set" : "Department not set");
+  return (
+    <article className="faculty-catalog-card" data-tone={tone}>
+      <div className="faculty-catalog-cover">
+        <span className="faculty-catalog-emblem"><Icon name={isTraining ? "material" : "courses"} size={23} /></span>
+        <span className="faculty-catalog-type">{type}</span>
+      </div>
+      <div className="faculty-catalog-body">
+        <div className="faculty-catalog-identity"><span className="faculty-catalog-code">{course.code}</span><span>{department}</span></div>
+        <h2>{course.name}</h2>
+        {!isTraining && <p className="faculty-catalog-cohort">{cohort.length ? cohort.join(" · ") : "All cohorts"}</p>}
+      </div>
+      <div className="faculty-catalog-footer">
+        <div className="faculty-catalog-meta">
+          <span><Icon name="assignments" size={15} />{assignmentCount} {assignmentCount === 1 ? "assignment" : "assignments"}</span>
+          {!isTraining && course.credits != null && <span>{course.credits} {course.credits === 1 ? "credit" : "credits"}</span>}
+        </div>
+        <Link className="faculty-catalog-link" to={`/faculty/courses/${course.id}`}
+          aria-label={`Open ${isTraining ? "program" : "course"}: ${course.name}`}>
+          Open {isTraining ? "program" : "course"} <span aria-hidden="true">→</span>
+        </Link>
+      </div>
+    </article>
+  );
+}
 
 export function CreateAssignmentForm({ courses, fixedCourse, assignment, onCreated, onCancel }) {
   const [form, setForm] = useState(() => {
@@ -351,14 +383,21 @@ export default function FacultyDashboard() {
 
       <div className="page-grid">
         <div className="content-stack">
-          {["courses", "grading"].includes(page) && <section className="section" id="courses">
-            <div className="section-title-row"><div><p className="section-eyebrow">{isTraining ? "Training catalog" : "Live classroom"}</p><h2 className="section-title">{page === "grading" ? "Grade assignments by course" : `Your ${isTraining ? "programs" : "courses"}`}</h2></div></div>
+          {page === "courses" && <section className="section" aria-label={isTraining ? "Programs" : "Courses"}>
+            {filteredCourses.length ? <div className="faculty-catalog-grid">
+              {filteredCourses.map(course => <FacultyCourseCard key={course.id} course={course} isTraining={isTraining}
+                assignmentCount={assignmentsByCourse[course.id]?.length || 0} />)}
+            </div> : <EmptyState>{search ? `No ${isTraining ? "program" : "course"} matches your search.`
+              : <Link to="/faculty/create-course">Create your first {isTraining ? "program" : "course"}</Link>}</EmptyState>}
+          </section>}
+          {page === "grading" && <section className="section" id="courses">
+            <div className="section-title-row"><div><p className="section-eyebrow">{isTraining ? "Training catalog" : "Live classroom"}</p><h2 className="section-title">Grade assignments by course</h2></div></div>
             {!filteredCourses.length && <EmptyState>{search ? `No ${isTraining ? "program" : "course"} matches your search.` : `Create your first ${isTraining ? "program" : "course"} to get started.`}</EmptyState>}
-            <div className={page === "courses" ? "course-list course-grid" : "course-list"}>{filteredCourses.map((course) => {
+            <div className="course-list">{filteredCourses.map((course) => {
               const assignments = assignmentsByCourse[course.id] || [];
-              return <article key={course.id} className="card course-card"><div className="course-row"><div><div className="course-title-line"><span className="course-name">{course.name}</span>{!isTraining && <span className="pill pill-muted">{course.course_type === "non_academic" ? "Non-Academic" : "Academic"}</span>}</div><span className="course-code">{course.code}</span><div className="course-meta">{isTraining ? <><span>{course.department || "Domain not set"}</span><span>Reusable training program</span></> : <><span>{course.credits ? `${course.credits} credits` : "Credits not configured"}</span><span>{course.department || "Department not set"}</span><span>{course.program || "All programs"}</span><span>{course.semester_number ? `Semester ${course.semester_number} · Year ${Math.ceil(course.semester_number / 2)}` : "All semesters"}</span><span>{course.batch || "All batches"}</span><span>{course.section ? `Section ${course.section}` : "All sections"}</span></>}<span>{assignments.length} assignment{assignments.length === 1 ? "" : "s"}</span></div></div>{page === "courses" && <Link to={`/faculty/courses/${course.id}`} className="btn btn-primary">Open {isTraining ? "program" : "course"} →</Link>}</div>
-                {page === "grading" && assignments.length > 0 && <div className="assignment-list"><p className="mini-heading">Grading</p>{assignments.map((assignment) => <div key={assignment.id} className="item-row"><div className="split-row"><span>{assignment.title}</span><button onClick={() => setGradingAssignmentId(gradingAssignmentId === assignment.id ? null : assignment.id)} className="btn-text">{gradingAssignmentId === assignment.id ? "Hide submissions" : "Grade submissions →"}</button></div>{gradingAssignmentId === assignment.id && <GradingPanel assignment={assignment} onGraded={loadCourses} />}</div>)}</div>}
-                {page === "grading" && !assignments.length && <p className="footnote">No assignments posted for this course.</p>}
+              return <article key={course.id} className="card course-card"><div className="course-row"><div><div className="course-title-line"><span className="course-name">{course.name}</span>{!isTraining && <span className="pill pill-muted">{course.course_type === "non_academic" ? "Non-Academic" : "Academic"}</span>}</div><span className="course-code">{course.code}</span><div className="course-meta">{isTraining ? <><span>{course.department || "Domain not set"}</span><span>Reusable training program</span></> : <><span>{course.credits ? `${course.credits} credits` : "Credits not configured"}</span><span>{course.department || "Department not set"}</span><span>{course.program || "All programs"}</span><span>{course.semester_number ? `Semester ${course.semester_number} · Year ${Math.ceil(course.semester_number / 2)}` : "All semesters"}</span><span>{course.batch || "All batches"}</span><span>{course.section ? `Section ${course.section}` : "All sections"}</span></>}<span>{assignments.length} assignment{assignments.length === 1 ? "" : "s"}</span></div></div></div>
+                {assignments.length > 0 && <div className="assignment-list"><p className="mini-heading">Grading</p>{assignments.map((assignment) => <div key={assignment.id} className="item-row"><div className="split-row"><span>{assignment.title}</span><button onClick={() => setGradingAssignmentId(gradingAssignmentId === assignment.id ? null : assignment.id)} className="btn-text">{gradingAssignmentId === assignment.id ? "Hide submissions" : "Grade submissions →"}</button></div>{gradingAssignmentId === assignment.id && <GradingPanel assignment={assignment} onGraded={loadCourses} />}</div>)}</div>}
+                {!assignments.length && <p className="footnote">No assignments posted for this course.</p>}
               </article>;
             })}</div>
           </section>}
